@@ -1,0 +1,49 @@
+// Development only: the resolver contract in memory, on the real solver. Add ?fail=<name> to see an error state.
+import { solve, validateDisruption } from '../../../src/solver.js';
+import { sampleMeta, sampleSessions } from '../../../src/sample.js';
+
+const KEY = 'running-late-mock';
+const EMPTY = { event: null, sessions: [], proposal: null, undo: null };
+const fail = new URLSearchParams(location.search).get('fail');
+
+let state = JSON.parse(sessionStorage.getItem(KEY)) ?? EMPTY;
+let nextId = state.sessions.length + 1;
+const withId = (s) => ({ ...s, id: s.id ?? `EVT-${nextId++}` });
+
+const resolvers = {
+  getState: () => {},
+  loadSample: () => { state = { ...EMPTY, event: sampleMeta, sessions: sampleSessions.map(withId) }; },
+  createEvent: ({ meta }) => { state = { ...EMPTY, event: { ...meta, sample: false } }; },
+  removeEvent: () => { state = EMPTY; },
+  saveSession: ({ session }) => {
+    const saved = withId(session);
+    const isNew = !session.id;
+    state = {
+      ...state,
+      proposal: null,
+      sessions: isNew ? [...state.sessions, saved] : state.sessions.map((s) => (s.id === saved.id ? saved : s)),
+    };
+  },
+  solve: ({ disruption }) => {
+    const error = validateDisruption(state.event, state.sessions, disruption);
+    if (error) return { error };
+    state = { ...state, proposal: solve(state.event, state.sessions, disruption) };
+  },
+  apply: () => {
+    const { proposal, sessions } = state;
+    state = { ...state, sessions: proposal.sessions, proposal: null, undo: { headline: proposal.headline, sessions } };
+  },
+  undo: () => { state = { ...state, sessions: state.undo.sessions, undo: null }; },
+  discard: () => { state = { ...state, proposal: null }; },
+};
+
+export async function invoke(name, payload) {
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  if (fail === name) return { error: 'Jira did not accept the change. Nothing was updated.' };
+  const result = resolvers[name](payload);
+  sessionStorage.setItem(KEY, JSON.stringify(state));
+  return result ?? structuredClone(state);
+}
+
+export const router = { open: async (url) => console.info('Would open', url) };
+export const view = { theme: { enable: async () => {} } };
