@@ -1,0 +1,256 @@
+const STEP = 5;
+const BEAM_WIDTH = 300;
+const COST = { changed: 10, delay: 1, trim: 1.5, room: 15, unresolved: 1000 };
+
+export function fmt(minutes) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
+const endOf = (s) => s.start + s.duration;
+const overlaps = (a, b) => a.start < endOf(b) && b.start < endOf(a);
+const sharedPeople = (a, b) => [...new Set(a.people)].filter((p) => b.people.includes(p));
+const byStart = (a, b) => a.start - b.start || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const names = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+
+const isUnavailable = (s, d) => d?.kind === 'person' && s.start < d.until && s.people.includes(d.person);
+const isClosed = (s, d) => d?.kind === 'room' && s.room === d.room && s.start < d.until && endOf(s) > d.from;
+const breaksAlone = (event, s, d) => endOf(s) > event.dayEnd || isUnavailable(s, d) || isClosed(s, d);
+const clashes = (a, b) => overlaps(a, b) && (a.room === b.room || sharedPeople(a, b).length > 0);
+
+export function validateDisruption(event, sessions, disruption) {
+  const d = disruption;
+  const isTime = (t) => Number.isInteger(t) && t >= 0 && t <= 1440;
+  switch (d?.kind) {
+    case 'overrun':
+    case 'late':
+      if (!sessions.some((s) => s.id === d.sessionId)) return 'That session is not in the schedule.';
+      if (!Number.isInteger(d.minutes) || d.minutes < 5 || d.minutes > 240 || d.minutes % 5) {
+        return 'Minutes must be between 5 and 240, in steps of 5.';
+      }
+      return null;
+    case 'person':
+      if (!sessions.some((s) => s.people.includes(d.person))) return 'That person is not in the schedule.';
+      if (!isTime(d.until)) return 'Give a valid arrival time.';
+      return null;
+    case 'room':
+      if (!event.rooms.some((r) => r.name === d.room)) return 'That room is not part of this event.';
+      if (!isTime(d.from) || !isTime(d.until)) return 'Give valid start and end times.';
+      if (d.until <= d.from) return 'The end time must be after the start time.';
+      return null;
+    default:
+      return 'Choose what happened: runs over, starts late, person delayed or room out of action.';
+  }
+}
+
+export function findConflicts(event, sessions, disruption) {
+  const d = disruption;
+  const sorted = [...sessions].sort(byStart);
+  const conflicts = [];
+  const add = (type, involved, text) => conflicts.push({ type, sessionIds: involved.map((s) => s.id), text });
+  sorted.forEach((a, i) => {
+    if (isUnavailable(a, d)) add('unavailable', [a], `${d.person} arrives at ${fmt(d.until)}, but ${a.title} starts at ${fmt(a.start)}.`);
+    if (isClosed(a, d)) add('closed', [a], `${a.title} is in ${a.room}, which is out of action from ${fmt(d.from)} to ${fmt(d.until)}.`);
+    if (endOf(a) > event.dayEnd) add('dayEnd', [a], `${a.title} ends at ${fmt(endOf(a))}, after the day ends at ${fmt(event.dayEnd)}.`);
+    for (const b of sorted.slice(i + 1)) {
+      if (!overlaps(a, b)) continue;
+      if (a.room === b.room) add('room', [a, b], `${a.title} and ${b.title} are both in ${a.room} at ${fmt(b.start)}.`);
+      const people = sharedPeople(a, b);
+      if (people.length) add('person', [a, b], `${names(people)} ${people.length > 1 ? 'are' : 'is'} needed in both ${a.title} and ${b.title} at ${fmt(b.start)}.`);
+    }
+  });
+  return conflicts;
+}
+
+const isTimingSlip = (d) => d.kind === 'overrun' || d.kind === 'late';
+
+function disrupt(sessions, d) {
+  return sessions.map((s) => {
+    if (!isTimingSlip(d) || s.id !== d.sessionId) return { ...s };
+    return d.kind === 'overrun' ? { ...s, duration: s.duration + d.minutes } : { ...s, start: s.start + d.minutes };
+  });
+}
+
+function headlineFor(sessions, d) {
+  const title = sessions.find((s) => s.id === d.sessionId)?.title;
+  if (d.kind === 'overrun') return `${title} runs ${d.minutes} min over`;
+  if (d.kind === 'late') return `${title} starts ${d.minutes} min late`;
+  if (d.kind === 'person') return `${d.person} arrives at ${fmt(d.until)}`;
+  return `${d.room} is out of action from ${fmt(d.from)} to ${fmt(d.until)}`;
+}
+
+// Every placement of `s` that is legal next to the sessions that cannot move, cheapest first.
+function placements(event, s, immovable, d, offsets) {
+  const rooms = [s.room, ...event.rooms.filter((r) => r.name !== s.room && r.capacity >= s.attendees).map((r) => r.name)];
+  const options = [];
+  for (const room of rooms) {
+    for (let duration = s.duration; duration === s.duration || duration >= s.minDuration; duration -= STEP) {
+      for (let start = s.start; start + duration <= event.dayEnd; start++) {
+        if (start !== s.start && !offsets.has(start % STEP)) continue;
+        const option = { ...s, start, duration, room };
+        if (breaksAlone(event, option, d) || immovable.some((o) => clashes(o, option))) continue;
+        const delay = start - s.start;
+        const trim = s.duration - duration;
+        const moved = room !== s.room;
+        option.cost = (delay || trim || moved ? COST.changed : 0) + delay * COST.delay + trim * COST.trim + (moved ? COST.room : 0);
+        options.push(option);
+      }
+    }
+  }
+  return options.sort((a, b) => a.cost - b.cost);
+}
+
+// Returns one placement per movable session, or null where none was found.
+function search(movable, optionsFor) {
+  const shares = movable.map((a) => movable.map((b) => sharedPeople(a, b).length > 0));
+  const fits = (option, j, picks) => picks.every((p, i) => i === j || !p || !overlaps(p, option) || (p.room !== option.room && !shares[i][j]));
+
+  let beam = [{ cost: 0, picks: [] }];
+  movable.forEach((_, j) => {
+    let next = [];
+    let limit = Infinity;
+    for (const state of beam) {
+      for (const option of optionsFor[j]) {
+        if (state.cost + option.cost >= limit) break;
+        if (fits(option, j, state.picks)) next.push({ cost: state.cost + option.cost, picks: [...state.picks, option] });
+      }
+      next.push({ cost: state.cost + COST.unresolved, picks: [...state.picks, null] });
+      if (next.length > BEAM_WIDTH) {
+        next = next.sort((a, b) => a.cost - b.cost).slice(0, BEAM_WIDTH);
+        limit = next.at(-1).cost;
+      }
+    }
+    beam = next.sort((a, b) => a.cost - b.cost);
+  });
+
+  // Settle each session into its cheapest free spot, so no change is larger than it needs to be.
+  const picks = beam[0].picks;
+  for (let improved = true; improved;) {
+    improved = false;
+    picks.forEach((pick, j) => {
+      const best = optionsFor[j].find((option) => fits(option, j, picks));
+      if (best && best.cost < (pick?.cost ?? COST.unresolved)) {
+        picks[j] = best;
+        improved = true;
+      }
+    });
+  }
+  return picks;
+}
+
+const describe = (s, blocker) => {
+  const when = `${blocker.start > s.start ? `from ${fmt(blocker.start)} to` : 'until'} ${fmt(endOf(blocker))}`;
+  if (blocker.room === s.room) return `${s.room} is in use ${when} (${blocker.title}).`;
+  const people = sharedPeople(s, blocker);
+  return `${names(people)} ${people.length > 1 ? 'are' : 'is'} on stage in ${blocker.room} ${when}.`;
+};
+
+// Why `s` cannot sit where it is, given the other sessions and the disruption.
+function blockersOf(event, s, others, d) {
+  const reasons = [];
+  if (isUnavailable(s, d)) reasons.push(`${d.person} arrives at ${fmt(d.until)}.`);
+  if (isClosed(s, d)) reasons.push(`${s.room} is out of action until ${fmt(d.until)}.`);
+  for (const o of others) if (clashes(o, s)) reasons.push(describe(s, o));
+  if (endOf(s) > event.dayEnd) reasons.push(`It would end at ${fmt(endOf(s))}, after the day ends at ${fmt(event.dayEnd)}.`);
+  return reasons;
+}
+
+function trimReason(event, s, trimmed, others, original, d) {
+  const cut = `Cut ${trimmed} min so`;
+  const longer = { ...s, duration: s.duration + STEP };
+  const next = others.filter((o) => clashes(o, longer)).sort(byStart)[0];
+  if (next) {
+    const onTime = next.start === original.get(next.id).start;
+    return `${cut} ${next.title} ${onTime ? 'still starts' : 'can start'} at ${fmt(next.start)}.`;
+  }
+  if (isClosed(longer, d)) return `${cut} it ends before ${s.room} goes out of action at ${fmt(d.from)}.`;
+  return `${cut} the day still ends by ${fmt(event.dayEnd)}.`;
+}
+
+function reasonsFor(event, from, to, others, original, d) {
+  const reasons = blockersOf(event, from, [], d);
+  // Undoing one part of the change shows what forced that part.
+  if (to.start > from.start) {
+    const earlier = { ...to, start: Math.max(from.start, to.start - STEP) };
+    reasons.push(...blockersOf(event, earlier, others, d));
+  }
+  if (to.room !== from.room) {
+    reasons.push(...blockersOf(event, { ...to, room: from.room }, others, d));
+    const { capacity } = event.rooms.find((r) => r.name === to.room);
+    reasons.push(`Moved to ${to.room}, which is free and seats ${capacity} (${to.attendees} expected).`);
+  }
+  if (to.duration < from.duration) reasons.push(trimReason(event, to, from.duration - to.duration, others, original, d));
+  return [...new Set(reasons)];
+}
+
+export function solve(event, sessions, disruption) {
+  const d = disruption;
+  const invalid = validateDisruption(event, sessions, d);
+  if (invalid) throw new Error(invalid);
+
+  const original = new Map(sessions.map((s) => [s.id, s]));
+  const disrupted = disrupt(sessions, d);
+  const slippedId = isTimingSlip(d) ? d.sessionId : null;
+  const now = slippedId ? original.get(slippedId).start : d.kind === 'room' ? d.from : 0;
+  const isImmovable = (s) => s.fixed || s.id === slippedId || original.get(s.id).start < now;
+  const immovable = disrupted.filter(isImmovable).sort(byStart);
+  const movable = disrupted.filter((s) => !isImmovable(s)).sort(byStart);
+
+  // Published times may sit off the 5-minute grid, so allow starts that line up with any of them.
+  const offsets = new Set([...disrupted.flatMap((s) => [s.start, endOf(s)]), d.until ?? 0].map((t) => t % STEP));
+  const picks = search(movable, movable.map((s) => placements(event, s, immovable, d, offsets)));
+  const placed = new Map(movable.map((s, j) => [s.id, picks[j]]));
+
+  const repaired = disrupted.map((s) => {
+    const p = placed.get(s.id);
+    return p ? { ...s, start: p.start, duration: p.duration, room: p.room } : s;
+  });
+
+  // Of two sessions that cannot move, the one that did not cause the clash needs the decision.
+  const stuck = (s) => {
+    if (!isImmovable(s)) return !placed.get(s.id);
+    if (breaksAlone(event, s, d)) return true;
+    return immovable.some((o) => o !== s && clashes(o, s) && (o.id === slippedId || (s.id !== slippedId && byStart(o, s) < 0)));
+  };
+  const unresolvedIds = new Set(disrupted.filter(stuck).map((s) => s.id));
+  const whyStuck = (s) => {
+    if (s.id === slippedId) return [];
+    if (s.fixed) return ['It is fixed, so it stays where it is.'];
+    return [isImmovable(s) ? 'It has already started.' : 'No workable slot was found.'];
+  };
+  const unresolved = disrupted.filter((s) => unresolvedIds.has(s.id)).sort(byStart).map((s) => ({
+    id: s.id,
+    title: s.title,
+    reason: [...blockersOf(event, s, repaired.filter((o) => o.id !== s.id), d), ...whyStuck(s)].join(' '),
+  }));
+
+  const settled = repaired.filter((s) => isImmovable(s) || !unresolvedIds.has(s.id));
+  const spot = ({ start, duration, room }) => ({ start, duration, room });
+  const changes = [...repaired].sort(byStart).flatMap((to) => {
+    const from = original.get(to.id);
+    if (from.start === to.start && from.duration === to.duration && from.room === to.room) return [];
+    const reasons = to.id === slippedId
+      ? [d.kind === 'overrun' ? `Runs ${d.minutes} min over.` : `Starts ${d.minutes} min late.`]
+      : reasonsFor(event, from, to, settled.filter((o) => o.id !== to.id), original, d);
+    return [{ id: to.id, title: to.title, from: spot(from), to: spot(to), reasons }];
+  });
+
+  const finish = (list) => Math.max(...list.map(endOf));
+  return {
+    disruption: { ...d },
+    headline: headlineFor(sessions, d),
+    disrupted,
+    conflicts: findConflicts(event, disrupted, d),
+    sessions: repaired,
+    changes,
+    unresolved,
+    summary: {
+      changed: changes.length,
+      untouched: sessions.length - changes.length,
+      minutesTrimmed: changes.reduce((sum, c) => sum + Math.max(0, c.from.duration - c.to.duration), 0),
+      peopleToTell: [...new Set(changes.flatMap((c) => original.get(c.id).people))].sort(),
+      finishBefore: finish(sessions),
+      finishAfter: finish(repaired),
+    },
+  };
+}
