@@ -1,6 +1,8 @@
 const STEP = 5;
-const BEAM_WIDTH = 300;
-const COST = { changed: 10, delay: 1, trim: 1.5, room: 15, unresolved: 1000 };
+const BEAM_WIDTHS = [1, 30, 300];
+// Stands for "left where it is, unresolved": it overlaps nothing, so it always fits.
+const NOWHERE = { start: Infinity, duration: 0, cost: 1000 };
+const COST = { changed: 10, delay: 1, trim: 1.5, room: 15 };
 
 export function fmt(minutes) {
   const pad = (n) => String(n).padStart(2, '0');
@@ -79,10 +81,10 @@ function headlineFor(sessions, d) {
   return `${d.room} is out of action from ${fmt(d.from)} to ${fmt(d.until)}`;
 }
 
-// Every placement of `s` that is legal next to the sessions that cannot move, cheapest first.
+// Every placement of `s` that is legal next to the sessions that cannot move, plus NOWHERE, cheapest first.
 function placements(event, s, immovable, d, offsets) {
   const rooms = [s.room, ...event.rooms.filter((r) => r.name !== s.room && r.capacity >= s.attendees).map((r) => r.name)];
-  const options = [];
+  const options = [NOWHERE];
   for (const room of rooms) {
     for (let duration = s.duration; duration === s.duration || duration >= s.minDuration; duration -= STEP) {
       for (let start = s.start; start + duration <= event.dayEnd; start++) {
@@ -100,37 +102,62 @@ function placements(event, s, immovable, d, offsets) {
   return options.sort((a, b) => a.cost - b.cost);
 }
 
-// Returns one placement per movable session, or null where none was found.
+// Beam search in start order. Returns one entry of `optionsFor[j]` per movable session.
 function search(movable, optionsFor) {
   const shares = movable.map((a) => movable.map((b) => sharedPeople(a, b).length > 0));
-  const fits = (option, j, picks) => picks.every((p, i) => i === j || !p || !overlaps(p, option) || (p.room !== option.room && !shares[i][j]));
+  const fits = (option, j, picks) =>
+    picks.every((p, i) => i === j || !overlaps(p, option) || (p.room !== option.room && !shares[i][j]));
 
-  let beam = [{ cost: 0, picks: [] }];
-  movable.forEach((_, j) => {
-    let next = [];
-    let limit = Infinity;
-    for (const state of beam) {
-      for (const option of optionsFor[j]) {
-        if (state.cost + option.cost >= limit) break;
-        if (fits(option, j, state.picks)) next.push({ cost: state.cost + option.cost, picks: [...state.picks, option] });
+  // `first[k]` is the cheapest option of session k that still fits, so `bound` (cost so far plus
+  // the cheapest option of every session still to place) never overstates the final cost.
+  const sum = (first) => first.reduce((total, at, k) => total + optionsFor[k][at].cost, 0);
+  const byBound = (a, b) => a.bound - b.bound;
+  const nothingPlaced = movable.map(() => 0);
+
+  // Narrow passes come first: a finished plan lets the next pass drop every state that cannot
+  // beat it, and once no state is left that plan is the best there is.
+  let best = { picks: movable.map(() => NOWHERE), bound: Infinity };
+  for (const width of BEAM_WIDTHS) {
+    let beam = [{ picks: [], first: nothingPlaced, bound: sum(nothingPlaced), lost: 0 }];
+    movable.forEach((_, j) => {
+      // One lane per number of unresolved sessions. Giving up a session looks expensive early on,
+      // and in a single lane it would be crowded out even when it later turns out cheapest.
+      const lanes = [];
+      for (const state of beam) {
+        const others = state.bound - optionsFor[j][state.first[j]].cost;
+        for (let at = state.first[j]; at < optionsFor[j].length; at++) {
+          const option = optionsFor[j][at];
+          if (others + option.cost >= best.bound) break;
+          const lost = state.lost + (option === NOWHERE);
+          const lane = (lanes[lost] ??= []);
+          if (others + option.cost >= (lane[width - 1]?.bound ?? Infinity)) continue;
+          if (!fits(option, j, state.picks)) continue;
+          const picks = [...state.picks, option];
+          const first = state.first.map((from, k) => {
+            if (k < j) return from;
+            if (k === j) return at;
+            while (!fits(optionsFor[k][from], k, picks)) from++;
+            return from;
+          });
+          const bound = sum(first);
+          if (bound < best.bound) lane.push({ picks, first, bound, lost });
+        }
+        for (const lane of lanes) lane?.sort(byBound).splice(width);
       }
-      next.push({ cost: state.cost + COST.unresolved, picks: [...state.picks, null] });
-      if (next.length > BEAM_WIDTH) {
-        next = next.sort((a, b) => a.cost - b.cost).slice(0, BEAM_WIDTH);
-        limit = next.at(-1).cost;
-      }
-    }
-    beam = next.sort((a, b) => a.cost - b.cost);
-  });
+      beam = lanes.flat().sort(byBound);
+    });
+    if (!beam.length) break;
+    best = beam[0];
+  }
 
   // Settle each session into its cheapest free spot, so no change is larger than it needs to be.
-  const picks = beam[0].picks;
+  const { picks } = best;
   for (let improved = true; improved;) {
     improved = false;
     picks.forEach((pick, j) => {
-      const best = optionsFor[j].find((option) => fits(option, j, picks));
-      if (best && best.cost < (pick?.cost ?? COST.unresolved)) {
-        picks[j] = best;
+      const cheapest = optionsFor[j].find((option) => fits(option, j, picks));
+      if (cheapest.cost < pick.cost) {
+        picks[j] = cheapest;
         improved = true;
       }
     });
@@ -199,7 +226,7 @@ export function solve(event, sessions, disruption) {
   // Published times may sit off the 5-minute grid, so allow starts that line up with any of them.
   const offsets = new Set([...disrupted.flatMap((s) => [s.start, endOf(s)]), d.until ?? 0].map((t) => t % STEP));
   const picks = search(movable, movable.map((s) => placements(event, s, immovable, d, offsets)));
-  const placed = new Map(movable.map((s, j) => [s.id, picks[j]]));
+  const placed = new Map(movable.map((s, j) => [s.id, picks[j]]).filter(([, pick]) => pick !== NOWHERE));
 
   const repaired = disrupted.map((s) => {
     const p = placed.get(s.id);
@@ -208,7 +235,7 @@ export function solve(event, sessions, disruption) {
 
   // Of two sessions that cannot move, the one that did not cause the clash needs the decision.
   const stuck = (s) => {
-    if (!isImmovable(s)) return !placed.get(s.id);
+    if (!isImmovable(s)) return !placed.has(s.id);
     if (breaksAlone(event, s, d)) return true;
     return immovable.some((o) => o !== s && clashes(o, s) && (o.id === slippedId || (s.id !== slippedId && byStart(o, s) < 0)));
   };
