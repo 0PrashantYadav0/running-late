@@ -1,10 +1,12 @@
-// Development only: the resolver contract in memory, on the real solver. Add ?fail=<name> to see an error state.
+// Development only: the resolver contract in memory, on the real solver. Add ?fail=<name> to see an error state,
+// ?slow=<ms> for slow calls, ?notice=<text> for a notice after removing the event.
 import { solve, validateDisruption } from '../../../src/solver.js';
 import { sampleMeta, sampleSessions } from '../../../src/sample.js';
 
 const KEY = 'running-late-mock';
 const EMPTY = { event: null, sessions: [], proposal: null, undo: null };
-const fail = new URLSearchParams(location.search).get('fail');
+const params = new URLSearchParams(location.search);
+const fail = params.get('fail');
 
 let state = JSON.parse(sessionStorage.getItem(KEY)) ?? EMPTY;
 let nextId = state.sessions.length + 1;
@@ -14,7 +16,10 @@ const resolvers = {
   getState: () => {},
   loadSample: () => { state = { ...EMPTY, event: sampleMeta, sessions: sampleSessions.map(withId) }; },
   createEvent: ({ meta }) => { state = { ...EMPTY, event: { ...meta, sample: false } }; },
-  removeEvent: () => { state = EMPTY; },
+  removeEvent: () => {
+    state = EMPTY;
+    if (params.has('notice')) return { ...EMPTY, notice: params.get('notice') };
+  },
   saveSession: ({ session }) => {
     const saved = withId(session);
     const isNew = !session.id;
@@ -39,7 +44,7 @@ const resolvers = {
 };
 
 export async function invoke(name, payload) {
-  await new Promise((resolve) => setTimeout(resolve, 350));
+  await new Promise((resolve) => setTimeout(resolve, params.get('slow') ?? 350));
   if (fail === name) return { error: 'Jira did not accept the change. Nothing was updated.' };
   const result = resolvers[name](payload);
   sessionStorage.setItem(KEY, JSON.stringify(state));

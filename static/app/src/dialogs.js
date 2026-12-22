@@ -118,11 +118,11 @@ export function eventDialog({ onCreate }) {
   });
 }
 
-export function removeDialog({ event, count, onRemove }) {
+export function removeDialog({ event, onRemove }) {
   openDialog({
     title: `Remove ${event.name}?`,
     body: h('p', {}, event.sample
-      ? `This also deletes the ${count} sample issues from this Jira project.`
+      ? 'This also deletes the sample issues, if this project allows it. Sessions you added yourself stay in Jira.'
       : 'Running Late forgets this event. Its issues stay in Jira.'),
     submit: 'Remove event',
     busy: 'Removing',

@@ -9,12 +9,14 @@ jiraView.theme.enable().catch(() => {});
 
 const KINDS = [['overrun', 'Runs over'], ['late', 'Starts late'], ['person', 'Person delayed'], ['room', 'Room out']];
 const QUICK = [5, 10, 15, 30];
+const LOADING_SAMPLE = 'Creating a Jira issue for each sample session. This takes about 10 seconds.';
 
 let state = null; // the State from the resolver contract
 const ui = {
   view: 'published', // published | breaks | fix
   busy: null, // name of the running call
   error: null, // { text, action } of the last failed call
+  notice: null, // information the backend sent with the last State
   applied: null, // last plan applied here, for the crew message
   touched: false, // inputs differ from the plan on screen
   copied: false,
@@ -38,6 +40,9 @@ async function call(name, payload) {
   if (result && !result.error) {
     state = result;
     syncPick();
+    if (name !== 'getState' || result.notice) ui.notice = result.notice ?? null;
+    // Later than any other message, and after a closing dialog stops hiding the live region.
+    if (result.notice) setTimeout(() => say(result.notice), 400);
     return null;
   }
   if (state && name !== 'getState') await resync();
@@ -219,7 +224,7 @@ const openEvent = () => eventDialog({
 });
 
 const openRemove = () => removeDialog({
-  event: state.event, count: state.sessions.length,
+  event: state.event,
   onRemove: async () => {
     const error = await call('removeEvent');
     if (!error) { Object.assign(ui, { view: 'published', applied: null, error: null }); render(); }
@@ -239,6 +244,15 @@ function button(id, label, onclick, { primary, busyLabel, call: name, ...props }
 const errorBar = () => ui.error && h('div', { class: 'error-bar', role: 'alert' }, icon('clash'), h('p', {}, ui.error.text),
   h('button', { type: 'button', class: 'link', onclick: () => { ui.error = null; render(); } }, 'Dismiss'));
 
+const noticeBar = () => ui.notice && h('div', { class: 'notice' }, icon('info'), h('p', {}, ui.notice),
+  h('button', { type: 'button', class: 'link', onclick: () => { ui.notice = null; render(); } }, 'Dismiss'));
+
+function loadSample() {
+  if (ui.busy) return;
+  say(LOADING_SAMPLE);
+  run('loadSample', undefined, () => say('The sample day is ready.'));
+}
+
 function emptyView() {
   return h('main', { class: 'empty' },
     h('div', { class: 'empty-floor' },
@@ -246,9 +260,10 @@ function emptyView() {
         h('h1', {}, 'A session is running late. Fix the rest of the day in one click.'),
         h('p', {}, 'Running Late finds the smallest change to your event schedule, tells you why each session moves, and updates Jira when you say so.'),
         h('div', { class: 'actions' },
-          button('load-sample', 'Load sample event', () => run('loadSample'), { primary: true, call: 'loadSample', busyLabel: 'Creating the sample day in Jira' }),
+          button('load-sample', 'Load sample event', loadSample, { primary: true, call: 'loadSample', busyLabel: 'Loading sample event' }),
           button('new-event', 'Start your own event', openEvent)),
-        errorBar())));
+        ui.busy === 'loadSample' && h('div', { class: 'working' }, h('div', { class: 'working-lane' }), h('p', {}, LOADING_SAMPLE)),
+        errorBar(), noticeBar())));
 }
 
 function header() {
@@ -427,7 +442,7 @@ function render() {
     const plan = state.proposal;
     const timing = pick.kind === 'overrun' || pick.kind === 'late';
     const day = ui.view === 'published' ? state.sessions : ui.view === 'breaks' ? plan.disrupted : plan.sessions;
-    document.querySelector('.head-slot').replaceChildren(header());
+    document.querySelector('.head-slot').replaceChildren(...[header(), noticeBar()].filter(Boolean));
     renderStage({
       event: state.event, sessions: day, original: state.sessions, view: ui.view, plan,
       selected: timing && (!plan || ui.touched) ? pick.sessionId : null,

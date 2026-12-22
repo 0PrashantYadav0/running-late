@@ -78,6 +78,15 @@ main { min-height: 740px; max-width: 1500px; margin: 0 auto; padding: 14px 20px 
 .what .error-bar { margin: 12px 0 0; }
 .empty-floor .error-bar { margin: 20px 0 0; }
 .empty-floor .error-bar p { margin: 0; font-size: 15px; }
+.notice { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 9px 14px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 15px; }
+.notice p { flex: 1; color: var(--ink); }
+.empty-floor .notice { margin: 20px 0 0; }
+
+/* A session card travelling along its lane while Jira works. */
+.working { margin-top: 22px; color: #fff; }
+.working-lane { position: relative; height: 10px; margin-bottom: 8px; overflow: hidden; border-radius: 2px; background: var(--bolted); }
+.working-lane::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 22%; border-radius: 2px; background: var(--amber); animation: travel 1.6s cubic-bezier(.6, 0, .3, 1) infinite alternate; }
+@keyframes travel { to { transform: translateX(354.5%); } }
 
 /* Stage */
 .stage { --row: 100px; --axis: 26px; display: grid; grid-template-columns: 84px 1fr; padding: 4px 12px 6px 14px; border-radius: 10px; background: var(--floor); color: var(--floor-text); }

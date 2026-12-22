@@ -16,7 +16,7 @@ const PATHS = {
   clash: 'M8 1.8 15 14H1zM8 6v4M8 11.6v.6',
   arrow: 'M2 8h11M9 4l4 4-4 4',
   check: 'M2.5 8.5 6 12l7.5-8',
-  plus: 'M8 3v10M3 8h10',
+  info: 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M8 7.3v4M8 4.6v.2',
   close: 'M4 4l8 8M12 4l-8 8',
 };
 
