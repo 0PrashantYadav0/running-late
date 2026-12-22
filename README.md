@@ -60,7 +60,6 @@ To try the page without Jira: `npm --prefix static/app run dev`, then open `/?mo
 | `src/store.js`, `src/jira.js` | Event state, Jira reads and writes, apply and undo |
 | `src/index.js`, `src/actions.js` | Page resolvers and Rovo agent actions |
 | `static/app/` | The page |
-| `docs/spec.md` | Data types, rules and contracts |
 
 ## Licence
 MIT. The bundled National Park font is under the SIL Open Font License.
