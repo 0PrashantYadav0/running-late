@@ -2,7 +2,7 @@
 
 **When something slips at a live event, Running Late finds the smallest repair to the day's schedule, gives a reason for every change, and updates Jira in one click.**
 
-Built for Codegeist 2026. Category: Apps for Specialized Industries (live events). Bonus: Best Rovo agent.
+Built for Codegeist 2026. Category: Apps for Specialized Industries (live events). Bonus: Best Agents (Rovo).
 
 ![The fix for a keynote running 15 minutes over](docs/screenshot.png)
 

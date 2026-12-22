@@ -5,7 +5,7 @@
 **Tagline:** When a live event slips, get the smallest fix to the day's schedule, with a reason for every change, straight into Jira.
 
 **Category:** Apps for Specialized Industries
-**Bonus prize:** Best Rovo agent
+**Bonus prize:** Best Agents - Rovo/Assignable agents
 **Built with:** Atlassian Forge, Jira, Rovo, JavaScript, Custom UI, Vite, Vitest
 
 **Installation link:**
@@ -51,7 +51,15 @@ Letting the agent talk and a solver decide makes the result easier to trust, bec
 ### What's next
 Multi-day events, changeover time between sessions, and telling affected speakers directly.
 
-## Best Rovo agent: bonus write-up
+## How it meets the main technology requirement
+Running Late is built and deployed on Atlassian Forge, and integrates with Jira and Rovo. Its Forge manifest declares:
+- a `jira:projectPage` module (Custom UI), where the producer sees and repairs the day
+- a `rovo:agent` module, the Running Late agent
+- three `action` modules the agent uses: `get-schedule`, `plan-fix` and `apply-fix`
+
+Sessions are Jira issues, read and written with the Jira REST API as the signed-in user. Plans and undo data are kept in Forge storage. The app was newly created during the submission period.
+
+## Best Agents: bonus write-up
 The app ships a `rovo:agent` with three actions:
 - `get-schedule` reads the day.
 - `plan-fix` takes what happened in plain words, runs the solver and saves the plan. It changes nothing in Jira.
