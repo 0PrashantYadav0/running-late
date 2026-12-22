@@ -62,13 +62,5 @@ To try the page without Jira: `npm --prefix static/app run dev`, then open `/?mo
 | `static/app/` | The page |
 | `docs/spec.md` | Data types, rules and contracts |
 
-## How this was built
-Built on 22 December 2026, with Claude Code used for planning, code, tests and review.
-
-1. **Idea.** We started with a different idea, a sprint planning solver, and dropped it for live event schedules.
-2. **Plan.** The data types and rules went into [docs/spec.md](docs/spec.md) and the tasks into [docs/plan.md](docs/plan.md) before the code.
-3. **Solver tests.** Results are compared with an exhaustive search on small days, and the rules are checked on random larger ones.
-4. **Review found real bugs, now fixed.** Removing the event also deleted sessions the user had added, typing a delay could swallow the next click, and the page did not notice changes made by the Rovo agent.
-
 ## Licence
 MIT. The bundled National Park font is under the SIL Open Font License.
