@@ -8,6 +8,8 @@
 **Bonus prize:** Best Agents - Rovo/Assignable agents
 **Built with:** Atlassian Forge, Jira, Rovo, JavaScript, Custom UI, Vite, Vitest
 
+**Video:** https://youtu.be/6UrBFAXuxws
+
 **Installation link:**
 
 ```

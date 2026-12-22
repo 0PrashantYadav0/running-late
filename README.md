@@ -4,6 +4,8 @@
 
 Built for Codegeist 2026. Category: Apps for Specialized Industries (live events). Bonus: Best Agents (Rovo).
 
+**[Watch the 2-minute demo](https://youtu.be/6UrBFAXuxws)**
+
 ![The fix for a keynote running 15 minutes over](docs/screenshot.png)
 
 ## What it does
