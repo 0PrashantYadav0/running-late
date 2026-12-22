@@ -1,4 +1,4 @@
-import { fmt } from '../../../src/solver.js';
+import { findConflicts, fmt } from '../../../src/solver.js';
 import { h, icon, listNames, plural } from './dom.js';
 import { eventDialog, removeDialog, sessionDialog, textDialog, timeSelect } from './dialogs.js';
 import { highlight, renderStage } from './stage.js';
@@ -14,7 +14,7 @@ let state = null; // the State from the resolver contract
 const ui = {
   view: 'published', // published | breaks | fix
   busy: null, // name of the running call
-  error: null,
+  error: null, // { text, action } of the last failed call
   applied: null, // last plan applied here, for the crew message
   touched: false, // inputs differ from the plan on screen
   copied: false,
@@ -35,11 +35,26 @@ async function call(name, payload) {
   } catch {
     result = null;
   }
-  if (!result) return 'Could not reach Jira. Check your connection and try again.';
-  if (result.error) return result.error;
-  state = result;
-  syncPick();
-  return null;
+  if (result && !result.error) {
+    state = result;
+    syncPick();
+    return null;
+  }
+  if (state && name !== 'getState') await resync();
+  return result?.error ?? 'Could not reach Jira. Check your connection and try again.';
+}
+
+// After a failure the page may be out of date, for example when the plan was replaced from Rovo.
+async function resync() {
+  const planId = state.proposal?.id;
+  if (await call('getState')) return;
+  if (state.proposal && state.proposal.id !== planId) showPlan();
+  render();
+}
+
+function showPlan() {
+  adopt(state.proposal.disruption);
+  Object.assign(ui, { view: 'fix', touched: false });
 }
 
 async function run(name, payload, onDone) {
@@ -47,19 +62,19 @@ async function run(name, payload, onDone) {
   const focused = document.activeElement?.id;
   Object.assign(ui, { busy: name, error: null, copied: false });
   render();
-  ui.error = await call(name, payload);
+  const error = await call(name, payload);
+  ui.error = error && { text: error, action: name };
   ui.busy = null;
   if (!ui.error) onDone?.();
   render();
   // The pressed button was disabled or replaced meanwhile, so put keyboard focus back or on the result.
   if (focused) ((ui.error && document.getElementById(focused)) || document.getElementById('result-title'))?.focus({ preventScroll: true });
+  document.querySelector('.error-bar')?.scrollIntoView({ block: 'nearest' });
 }
 
 async function load() {
   await run('getState', undefined, () => {
-    if (!state.proposal) return;
-    adopt(state.proposal.disruption);
-    ui.view = 'fix';
+    if (state.proposal) showPlan();
   });
 }
 
@@ -100,6 +115,7 @@ function disruption() {
 }
 
 function change(update) {
+  if (ui.busy) return;
   if (typeof update === 'function') update();
   else Object.assign(pick, update);
   ui.touched = true;
@@ -125,10 +141,15 @@ function seeWhatBreaks(e) {
 // ---- the plan
 
 const clashCount = ({ conflicts: { length: n } }) => (n ? `${n === 1 ? 'One clash' : `${n} clashes`} if nobody reacts` : 'Nothing breaks');
+const needDecision = (n) => `${n === 1 ? '1 session still clashes and needs' : `${n} sessions still clash and need`} your decision.`;
+// The solver counts undecided sessions as untouched; people reading the page should not.
+const untouched = (plan) => {
+  const involved = new Set([...plan.changes, ...plan.unresolved].map((s) => s.id));
+  return plan.sessions.filter((s) => !involved.has(s.id)).length;
+};
 const show = (view) => { ui.view = view; ui.copied = false; render(); };
 
 function crewMessage(plan) {
-  const { summary } = plan;
   const lines = [
     `${state.event.name}: schedule update`,
     `${plan.headline}.`,
@@ -139,7 +160,8 @@ function crewMessage(plan) {
     }),
   ];
   if (plan.unresolved.length) lines.push('', 'Still to decide:', ...plan.unresolved.map((u) => `${u.title}. ${u.reason}`));
-  lines.push('', summary.untouched ? 'Everything else stays as published.' : 'Every session changes.', `The day finishes at ${fmt(summary.finishAfter)}.`);
+  const rest = plan.unresolved.length ? 'Sessions not listed here stay as published.' : 'Everything else stays as published.';
+  lines.push('', untouched(plan) ? rest : 'Every session is affected.', `The day finishes at ${fmt(plan.summary.finishAfter)}.`);
   return lines.join('\n');
 }
 
@@ -163,9 +185,9 @@ async function copyMessage(plan) {
 
 const apply = () => {
   const plan = state.proposal;
-  run('apply', undefined, () => {
+  run('apply', { planId: plan.id }, () => {
     Object.assign(ui, { applied: plan, view: 'published', touched: false });
-    say('Jira is updated.');
+    say(`Jira is updated. ${plan.unresolved.length ? needDecision(plan.unresolved.length) : ''}`);
   });
 };
 const discard = () => run('discard', undefined, () => { ui.view = 'published'; say('Plan discarded.'); });
@@ -173,13 +195,13 @@ const undo = () => run('undo', undefined, () => { ui.applied = null; say('Undone
 
 // ---- editing
 
-const openSession = (session) => sessionDialog({
+const openSession = (session) => !ui.busy && sessionDialog({
   event: state.event, sessions: state.sessions, session,
   onOpenIssue: (key) => router.open(`/browse/${key}`),
   onSave: async (next) => {
     const error = await call('saveSession', { session: next });
     if (!error) {
-      Object.assign(ui, { view: state.proposal ? ui.view : 'published', error: null });
+      Object.assign(ui, { view: state.proposal ? ui.view : 'published', error: null, applied: null });
       if (session) pick.sessionId = session.id;
       say(`Saved ${next.title}.`);
       render();
@@ -214,18 +236,19 @@ function button(id, label, onclick, { primary, busyLabel, call: name, ...props }
   }, busy ? busyLabel : label);
 }
 
-const errorBar = () => ui.error && h('div', { class: 'error-bar', role: 'alert' }, icon('clash'), h('p', {}, ui.error),
+const errorBar = () => ui.error && h('div', { class: 'error-bar', role: 'alert' }, icon('clash'), h('p', {}, ui.error.text),
   h('button', { type: 'button', class: 'link', onclick: () => { ui.error = null; render(); } }, 'Dismiss'));
 
 function emptyView() {
-  return h('main', { class: 'empty' }, errorBar(),
+  return h('main', { class: 'empty' },
     h('div', { class: 'empty-floor' },
       h('div', { class: 'ghost' },
         h('h1', {}, 'A session is running late. Fix the rest of the day in one click.'),
         h('p', {}, 'Running Late finds the smallest change to your event schedule, tells you why each session moves, and updates Jira when you say so.'),
         h('div', { class: 'actions' },
           button('load-sample', 'Load sample event', () => run('loadSample'), { primary: true, call: 'loadSample', busyLabel: 'Creating the sample day in Jira' }),
-          button('new-event', 'Start your own event', openEvent)))));
+          button('new-event', 'Start your own event', openEvent)),
+        errorBar())));
 }
 
 function header() {
@@ -234,7 +257,7 @@ function header() {
   return h('header', { class: 'top' },
     h('div', { class: 'event' }, h('h1', {}, event.name), h('p', {}, `${fmt(event.dayStart)} to ${fmt(event.dayEnd)}, ${plural(sessions.length, 'session')}`)),
     proposal && h('div', { class: 'views', role: 'group', 'aria-label': 'Which version of the day to show' },
-      views.map(([key, label]) => h('button', { type: 'button', id: `view-${key}`, 'aria-pressed': String(ui.view === key), onclick: () => show(key) }, label))),
+      views.map(([key, label]) => h('button', { type: 'button', id: `view-${key}`, 'aria-pressed': String(ui.view === key), disabled: Boolean(ui.busy), onclick: () => show(key) }, label))),
     h('div', { class: 'actions' },
       button('add-session', 'Add session', () => openSession(null)),
       button('remove-event', 'Remove event', openRemove, { class: 'button plain' })));
@@ -278,7 +301,7 @@ function whatHappened() {
   const timing = pick.kind === 'overrun' || pick.kind === 'late';
   const current = state.sessions.find((s) => s.id === pick.sessionId);
   const ready = state.sessions.length > 0 && (pick.kind !== 'person' || pick.person);
-  return h('form', { class: 'what', onsubmit: seeWhatBreaks },
+  const form = h('form', { class: 'what', onsubmit: seeWhatBreaks },
     h('h2', {}, 'What happened?'),
     h('fieldset', { class: 'kinds' }, h('legend', { class: 'sr' }, 'Kind of problem'),
       KINDS.map(([kind, label]) => h('label', {},
@@ -293,22 +316,41 @@ function whatHappened() {
       button('see-breaks', 'See what breaks', null, {
         type: 'submit', primary: !state.proposal || ui.touched, call: 'solve', busyLabel: 'Checking the day', disabled: Boolean(ui.busy) || !ready,
       }),
-      timing && current && button('edit-session', 'Edit session', () => openSession(current), { class: 'button plain' })));
+      current && button('edit-session', timing ? 'Edit session' : `Edit ${current.title}`, () => openSession(current), { class: 'button plain' })),
+    ui.error?.action === 'solve' && errorBar());
+  if (ui.busy) for (const el of form.elements) el.disabled = true;
+  return form;
 }
 
 const hover = (ids) => ({ onmouseenter: () => highlight(ids), onmouseleave: () => highlight([]) });
 const copyButton = (plan) => button('copy', ui.copied ? 'Copied' : 'Copy update for the crew', () => copyMessage(plan));
 
-function restingView() {
-  const { undo: undoable, sessions } = state;
+const decideBlock = (items) => items.length > 0 && h('div', { class: 'decide' }, h('h3', {}, icon('clash'), 'Needs your decision'),
+  h('ul', {}, items.map(({ ids, title, text }) => h('li', hover(ids), title && h('strong', {}, title), text))));
+const undecided = (plan) => plan.unresolved.map((u) => ({ ids: [u.id], title: u.title, text: u.reason }));
+const showFixButton = (plan) => button('show-fix', 'Show the fix', () => { show('fix'); focusResult(); say(`${plural(plan.changes.length, 'session')} changed in the fix.`); }, { primary: !ui.touched });
+
+function publishedView(plan) {
   return h('section', { class: 'result' },
-    undoable && h('div', { class: 'applied' }, icon('check'),
+    h('div', { class: 'result-head' },
+      h('div', {}, h('h2', { id: 'result-title', tabindex: -1 }, 'The day as published'), h('p', {}, `${plan.headline}. A plan is waiting.`)),
+      h('div', { class: 'actions' }, showFixButton(plan))));
+}
+
+function restingView() {
+  const { event, undo: undoable, sessions } = state;
+  // The last undo step may belong to a plan applied from Rovo rather than the one applied here.
+  const applied = ui.applied?.headline === undoable?.headline ? ui.applied : null;
+  const open = applied ? undecided(applied) : findConflicts(event, sessions, null).map((c) => ({ ids: c.sessionIds, text: c.text }));
+  return h('section', { class: 'result' },
+    undoable && h('div', { class: `applied${open.length ? ' partly' : ''}` }, icon(open.length ? 'clash' : 'check'),
       h('div', {},
-        h('h2', { id: 'result-title', tabindex: -1 }, 'Jira is updated'),
-        h('p', {}, `${undoable.headline}. ${ui.applied ? `${plural(ui.applied.changes.length, 'issue')} updated, each with a comment saying why.` : 'The changed issues have a comment saying why.'}`),
+        h('h2', { id: 'result-title', tabindex: -1 }, open.length ? 'Jira is updated, but the day still has clashes' : 'Jira is updated'),
+        h('p', {}, `${undoable.headline}. ${applied ? `${plural(applied.changes.length, 'issue')} updated, with a comment saying why.` : 'The changed issues have a comment saying why.'}`),
         h('div', { class: 'actions' },
-          ui.applied && copyButton(ui.applied),
+          applied && copyButton(applied),
           button('undo', 'Undo', undo, { call: 'undo', busyLabel: 'Undoing' })))),
+    decideBlock(open),
     !undoable && sessions.length > 0 && h('div', { class: 'hint' },
       h('h2', { id: 'result-title', tabindex: -1 }, 'Nothing has slipped yet'),
       h('p', {}, 'Click a session on the timeline, say what happened, and see what it breaks. Double-click a session to edit it.'),
@@ -323,7 +365,7 @@ function breaksView(plan) {
       h('div', {}, h('h2', { id: 'result-title', tabindex: -1 }, clashCount(plan)),
         h('p', {}, `${plan.headline}.`)),
       h('div', { class: 'actions' },
-        button('show-fix', 'Show the fix', () => { show('fix'); focusResult(); say(`${plural(plan.changes.length, 'session')} changed in the fix.`); }, { primary: !ui.touched }),
+        showFixButton(plan),
         button('discard', 'Discard', discard, { call: 'discard', busyLabel: 'Discarding' }))),
     plan.conflicts.length
       ? h('ul', { class: 'conflicts' }, plan.conflicts.map((c) => h('li', hover(c.sessionIds), icon('clash'), h('span', {}, c.text))))
@@ -344,24 +386,24 @@ function changeRow(plan, c) {
 
 function fixView(plan) {
   const { summary, unresolved, changes } = plan;
-  const total = summary.changed + summary.untouched;
   const slip = summary.finishAfter - summary.finishBefore;
   const fact = (term, text) => h('div', {}, h('dt', {}, term), h('dd', {}, text));
   return h('section', { class: 'result' },
     h('div', { class: 'result-head' },
-      h('div', {}, h('h2', { id: 'result-title', tabindex: -1 }, plan.headline), h('p', {}, 'Nothing in Jira changes until you apply this.')),
-      h('div', { class: 'actions' },
-        button('apply', 'Apply to Jira', apply, { primary: !ui.touched, call: 'apply', busyLabel: 'Updating Jira' }),
-        copyButton(plan),
-        button('discard', 'Discard', discard, { call: 'discard', busyLabel: 'Discarding' }))),
+      h('div', {}, h('h2', { id: 'result-title', tabindex: -1 }, plan.headline), h('p', {}, changes.length ? 'Nothing in Jira changes until you apply this.' : 'This plan changes no session, so there is nothing to apply.')),
+      h('div', { class: 'decision' },
+        h('div', { class: 'actions' },
+          changes.length > 0 && button('apply', 'Apply to Jira', apply, { primary: !ui.touched, call: 'apply', busyLabel: 'Updating Jira' }),
+          copyButton(plan),
+          button('discard', 'Discard', discard, { call: 'discard', busyLabel: 'Discarding' })),
+        unresolved.length > 0 && h('p', { class: 'warn' }, needDecision(unresolved.length)))),
     h('dl', { class: 'summary' },
-      fact('Changed', `${summary.changed} of ${total} sessions`),
-      fact('Untouched', plural(summary.untouched, 'session')),
+      fact('Changed', `${changes.length} of ${plural(plan.sessions.length, 'session')}`),
+      fact('Untouched', plural(untouched(plan), 'session')),
       fact('Finishes', `${fmt(summary.finishAfter)}, ${slip === 0 ? 'as published' : `${Math.abs(slip)} min ${slip > 0 ? 'later' : 'earlier'}`}`),
       fact('Tell', summary.peopleToTell.length ? listNames(summary.peopleToTell) : 'Nobody')),
-    unresolved.length > 0 && h('div', { class: 'decide' }, h('h3', {}, icon('clash'), 'Needs your decision'),
-      h('ul', {}, unresolved.map((u) => h('li', hover([u.id]), h('strong', {}, u.title), u.reason)))),
-    changes.length ? h('ol', { class: 'changes' }, changes.map((c) => changeRow(plan, c))) : h('p', {}, 'No session has to change.'));
+    decideBlock(undecided(plan)),
+    changes.length > 0 && h('ol', { class: 'changes' }, changes.map((c) => changeRow(plan, c))));
 }
 
 const focusResult = () => document.getElementById('result-title')?.focus({ preventScroll: true });
@@ -385,14 +427,15 @@ function render() {
     const plan = state.proposal;
     const timing = pick.kind === 'overrun' || pick.kind === 'late';
     const day = ui.view === 'published' ? state.sessions : ui.view === 'breaks' ? plan.disrupted : plan.sessions;
-    document.querySelector('.head-slot').replaceChildren(...[header(), errorBar()].filter(Boolean));
+    document.querySelector('.head-slot').replaceChildren(header());
     renderStage({
       event: state.event, sessions: day, original: state.sessions, view: ui.view, plan,
       selected: timing && (!plan || ui.touched) ? pick.sessionId : null,
       onSelect: selectSession, onEdit: (s) => openSession(state.sessions.find((o) => o.id === s.id)),
     });
-    document.querySelector('.desk').replaceChildren(whatHappened(),
-      ui.view === 'published' ? restingView() : ui.view === 'breaks' ? breaksView(plan) : fixView(plan));
+    const result = !plan ? restingView() : { published: publishedView, breaks: breaksView, fix: fixView }[ui.view](plan);
+    if (ui.error && ui.error.action !== 'solve') result.prepend(errorBar());
+    document.querySelector('.desk').replaceChildren(whatHappened(), result);
   }
   if (focused && document.activeElement?.id !== focused) document.getElementById(focused)?.focus({ preventScroll: true });
 }

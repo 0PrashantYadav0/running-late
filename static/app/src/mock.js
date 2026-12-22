@@ -27,10 +27,11 @@ const resolvers = {
   solve: ({ disruption }) => {
     const error = validateDisruption(state.event, state.sessions, disruption);
     if (error) return { error };
-    state = { ...state, proposal: solve(state.event, state.sessions, disruption) };
+    state = { ...state, proposal: { ...solve(state.event, state.sessions, disruption), id: crypto.randomUUID() } };
   },
-  apply: () => {
+  apply: ({ planId }) => {
     const { proposal, sessions } = state;
+    if (proposal?.id !== planId) return { error: 'The plan changed since you opened it. Check it again.' };
     state = { ...state, sessions: proposal.sessions, proposal: null, undo: { headline: proposal.headline, sessions } };
   },
   undo: () => { state = { ...state, sessions: state.undo.sessions, undo: null }; },

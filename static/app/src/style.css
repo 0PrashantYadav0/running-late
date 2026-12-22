@@ -48,7 +48,8 @@ button:disabled { cursor: default; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .icon { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-main { max-width: 1500px; margin: 0 auto; padding: 14px 20px 20px; }
+/* Tall enough for a dialog, because Jira sizes the iframe to this element. */
+main { min-height: 740px; max-width: 1500px; margin: 0 auto; padding: 14px 20px 20px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--control); border-radius: 6px; background: var(--raised); font-weight: 700; white-space: nowrap; }
@@ -72,8 +73,11 @@ main { max-width: 1500px; margin: 0 auto; padding: 14px 20px 20px; }
 .views button:hover { color: var(--ink); }
 .views button[aria-pressed='true'] { background: var(--raised); color: var(--ink); }
 
-.error-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 9px 14px; border-radius: 6px; background: var(--stop-soft); color: var(--stop); }
+.error-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 15px; padding: 9px 14px; border-radius: 6px; background: var(--stop-soft); color: var(--stop); }
 .error-bar p { flex: 1; color: var(--ink); }
+.what .error-bar { margin: 12px 0 0; }
+.empty-floor .error-bar { margin: 20px 0 0; }
+.empty-floor .error-bar p { margin: 0; font-size: 15px; }
 
 /* Stage */
 .stage { --row: 100px; --axis: 26px; display: grid; grid-template-columns: 84px 1fr; padding: 4px 12px 6px 14px; border-radius: 10px; background: var(--floor); color: var(--floor-text); }
@@ -182,6 +186,9 @@ h2 { font-size: 19px; line-height: 1.25; }
 .result { min-width: 0; padding-left: 24px; border-left: 1px solid var(--line); }
 .result-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 20px; margin-bottom: 10px; }
 .result-head p, .hint p { color: var(--muted); }
+.decision { display: grid; gap: 6px; justify-items: start; }
+.result-head .warn { color: var(--stop); font-weight: 700; }
+.what .plain { max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
 .hint { max-width: 58ch; }
 .hint p { margin-top: 6px; }
 .hint q { color: var(--ink); }
@@ -207,15 +214,17 @@ h2 { font-size: 19px; line-height: 1.25; }
 
 .applied { display: flex; gap: 14px; padding: 14px 18px; border-radius: 8px; background: var(--go-soft); }
 .applied > .icon { width: 24px; height: 24px; color: var(--go); }
+.applied.partly { margin-bottom: 12px; background: light-dark(#fff1cf, #41351a); }
+.applied.partly > .icon { color: light-dark(#8a5a00, var(--amber)); }
 .applied .actions { margin-top: 12px; }
 
 /* Empty */
 .empty-floor { display: grid; place-items: center; min-height: 600px; padding: 40px; border-radius: 10px;
   background: linear-gradient(var(--floor-line) 0 0) 0 33.3% / 100% 1px no-repeat, linear-gradient(var(--floor-line) 0 0) 0 66.6% / 100% 1px no-repeat, repeating-linear-gradient(90deg, var(--floor-line) 0 1px, transparent 1px 11.11%), var(--floor); color: var(--floor-text); }
-.empty-floor .ghost { position: relative; inset: auto; width: min(720px, 100%); height: auto; padding: 44px 48px; mask: none; border: 0; background: var(--floor); }
+.empty-floor .ghost { position: relative; inset: auto; width: min(720px, 100%); height: auto; padding: 44px 48px; mask: none; border: 0; animation: none; background: var(--floor); }
 .empty-floor .ghost::before { content: ''; position: absolute; inset: 0; border: 4px solid var(--tape); mask: var(--c) 0 0, var(--c) 100% 0, var(--c) 0 100%, var(--c) 100% 100%; mask-size: 34px 34px; mask-repeat: no-repeat; pointer-events: none; }
 .empty-floor h1 { font-size: 38px; line-height: 1.12; letter-spacing: -.015em; color: #fff; text-wrap: balance; }
-.empty-floor p { margin: 16px 0 26px; font-size: 17px; max-width: 56ch; }
+.empty-floor .ghost > p { margin: 16px 0 26px; font-size: 17px; max-width: 56ch; }
 .empty-floor .button { min-height: 42px; padding: 8px 18px; }
 .empty-floor .button.primary { background: var(--amber); border-color: var(--amber); color: #2b1c00; }
 .empty-floor .button:not(.primary) { background: none; border-color: #7d92cc; color: #fff; }
@@ -224,7 +233,7 @@ h2 { font-size: 19px; line-height: 1.25; }
 .loading { padding: 60px 0; text-align: center; color: var(--muted); }
 
 /* Dialogs */
-dialog { width: min(520px, calc(100% - 32px)); padding: 22px 24px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--ink); }
+dialog { margin-top: 32px; width: min(520px, calc(100% - 32px)); padding: 22px 24px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--ink); }
 dialog::backdrop { background: rgb(8 14 32 / .6); }
 dialog h2 { margin-bottom: 14px; }
 dialog .actions { margin-top: 20px; }

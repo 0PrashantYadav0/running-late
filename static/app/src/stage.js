@@ -9,6 +9,7 @@ const CLASH_LABEL = {
 const blocks = new Map(); // id -> button, kept between renders so position changes animate
 const layer = h('div', { class: 'blocks' });
 const ghosts = h('div', { class: 'ghosts' });
+let ghostPlan = null; // the plan whose old positions are taped out, so they fade in only once
 
 function flagFor(session, view, plan) {
   if (!plan || view === 'published') return null;
@@ -114,7 +115,11 @@ export function renderStage({ event, sessions, original, view, plan, selected, o
   const ids = new Set(sessions.map((s) => s.id));
   for (const [id, el] of blocks) if (!ids.has(id)) { el.remove(); blocks.delete(id); }
 
-  ghosts.replaceChildren(...(view === 'fix' ? plan.changes.map((c) => place(h('div', { class: 'ghost' }), c.from)) : []));
+  const taped = view === 'fix' ? plan : null;
+  if (taped !== ghostPlan) {
+    ghostPlan = taped;
+    ghosts.replaceChildren(...(taped?.changes ?? []).map((c) => place(h('div', { class: 'ghost' }), c.from)));
+  }
 
   const grid = h('div', { class: 'grid' }, hourMarks,
     event.rooms.map((r) => place(h('div', { class: 'lane' }), { start: first, duration: 0, room: r.name })),
