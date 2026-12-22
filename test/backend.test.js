@@ -478,3 +478,19 @@ test('a passing failure while deleting keeps the event, even next to a refusal',
   expect(error).toMatch(/Could not delete EVT-3\./);
   expect(kv.get('event:10')).toMatchObject({ keys: ['EVT-2', 'EVT-3'], sampleKeys: ['EVT-2', 'EVT-3'] });
 });
+
+test.each([
+  ['late', 'The opening keynote', 'Opening keynote starts'],
+  ['late', 'the opening keynote session', 'Opening keynote starts'],
+  ['late', 'our opening keynote with Mateo', 'Opening keynote starts'],
+  ['late', 'Lunch session', 'Lunch starts'],
+  ['person', 'the Asha Rao session', 'Asha Rao arrives'],
+  ['person', 'speaker Asha Rao', 'Asha Rao arrives'],
+  ['room', 'the studio room', 'Studio is out'],
+  ['room', 'The Harbour Room', 'Harbour Room is out'],
+  ['room', 'the main hall', 'Main Hall is out'],
+])('the agent understands %s "%s"', async (kind, target, headline) => {
+  await call('loadSample');
+  const plan = await planFix({ ...fromChat, kind, target, minutes: 5, from: '10:00', until: '11:00' });
+  expect(plan.headline).toContain(headline);
+});

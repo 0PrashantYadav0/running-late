@@ -60,12 +60,25 @@ export const getSchedule = store.guard(async (payload) => {
   };
 });
 
-// An exact match wins, otherwise every option that contains the text.
+const words = (text) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+
+// The first rule that finds anything wins: exact name, then part of a name, then a full name inside the text.
+// Each is tried on the text as given, then without "the", then without a closing "session" or "room".
 function match(target, options) {
-  const wanted = String(target ?? '').trim().toLowerCase();
-  if (!wanted) throw new UserError('Say which session, person or room this is about.');
-  const exact = options.filter((o) => o.names.some((n) => n.toLowerCase() === wanted));
-  return exact.length ? exact : options.filter((o) => o.names[0].toLowerCase().includes(wanted));
+  const given = String(target ?? '').trim().toLowerCase();
+  if (!given) throw new UserError('Say which session, person or room this is about.');
+  const plain = given.replace(/^the\s+/, '');
+  const forms = [given, plain, plain.replace(/\s+(session|room)$/, '')];
+  const rules = [
+    ...forms.map((form) => (o) => o.names.some((n) => n.toLowerCase() === form)),
+    ...forms.map((form) => (o) => o.names[0].toLowerCase().includes(form)),
+    (o) => words(given).includes(words(o.names[0])),
+  ];
+  for (const rule of rules) {
+    const found = options.filter(rule);
+    if (found.length) return found;
+  }
+  return [];
 }
 
 const sessionOption = (s) => ({ value: s.id, names: [s.title, s.id], label: `${s.id}: ${s.title}, ${place(s)}` });
