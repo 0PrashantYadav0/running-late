@@ -144,6 +144,34 @@ function randomDay(r, { count, dayEnd, durations, rooms, crew, fixed = 0.15 }) {
   }[kind]();
   return { event, sessions, d };
 }
+
+// Rooms filled back to back from 09:00, then a 240 min disruption of each kind in turn.
+function packedDay(seed, count, roomCount, crewSize) {
+  const r = rng(seed);
+  const rooms = Array.from({ length: roomCount }, (_, i) => ({ name: `Room ${i}`, capacity: [400, 120, 60, 200][i % 4] }));
+  const crew = Array.from({ length: crewSize }, (_, i) => `Person ${i}`);
+  const free = rooms.map(() => 540);
+  const sessions = [];
+  while (sessions.length < count && Math.min(...free) < 1050) {
+    const i = free.indexOf(Math.min(...free));
+    const duration = r.pick([30, 40, 45, 60]);
+    const s = {
+      id: `P-${sessions.length + 1}`, title: `Session ${sessions.length + 1}`, start: free[i], duration, minDuration: duration - 5 * r.int(0, 3),
+      room: rooms[i].name, people: [...new Set([r.pick(crew), r.pick(crew)])], attendees: r.int(10, rooms[i].capacity), fixed: r.chance(0.05),
+    };
+    if (end(s) > 1050 || sessions.some((o) => clash(o, s))) free[i] += 5;
+    else {
+      sessions.push(s);
+      free[i] = end(s);
+    }
+  }
+  const { id: sessionId, people: [person], room } = sessions[r.int(0, 3)];
+  const d = [
+    { kind: 'overrun', sessionId, minutes: 240 }, { kind: 'late', sessionId, minutes: 240 },
+    { kind: 'person', person, until: 780 }, { kind: 'room', room, from: 540, until: 780 },
+  ][seed % 4];
+  return { event: { name: 'Packed', dayStart: 540, dayEnd: 1050, rooms, sample: false }, sessions, d };
+}
 const threeRooms = [{ name: 'Hall', capacity: 300 }, { name: 'Loft', capacity: 100 }, { name: 'Den', capacity: 40 }];
 
 const day = { name: 'Day', dayStart: 540, dayEnd: 720, rooms: [{ name: 'Hall', capacity: 100 }, { name: 'Den', capacity: 20 }], sample: false };
@@ -340,18 +368,31 @@ describe('solve', () => {
     expect(repaired).toBeGreaterThan(20);
   });
 
-  it('solves a 20-session day in under a second', () => {
-    const { event, sessions } = randomDay(rng(7), {
-      count: 20, dayEnd: 1050, durations: [30, 45], rooms: threeRooms, crew: ['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Flo'], fixed: 0,
-    });
-    expect(sessions).toHaveLength(20);
-    const first = [...sessions].sort((a, b) => a.start - b.start)[0];
-    const d = overrun(first.id, 60);
-    const began = performance.now();
-    const plan = solve(event, sessions, d);
-    expect(performance.now() - began).toBeLessThan(1000);
-    expectRulesHold(event, sessions, d, plan);
+  it.each([
+    ['Main Hall', 655, 960, 177.5], ['Harbour Room', 600, 1050, 212.5], ['Studio', 600, 1050, 95], ['Studio', 540, 1050, 180],
+  ])('finds the cheapest repair when %s closes for a long stretch (%i to %i)', (room, from, until, cost) => {
+    const d = { kind: 'room', room, from, until };
+    const plan = solve(sampleMeta, sample, d);
+    expectRulesHold(sampleMeta, sample, d, plan);
+    expect(planCost(sample, d, plan)).toBe(cost);
   });
+
+  it.each([[20, 3, 8, 1000], [60, 12, 50, 3000]])('solves packed days of %i sessions in %i rooms with a 240 min slip in time', (count, rooms, crew, limit) => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const { event, sessions, d } = packedDay(seed, count, rooms, crew);
+      expect(sessions).toHaveLength(count);
+      // A busy machine can stall any one run, so a day only fails if three runs in a row are slow.
+      let plan;
+      let took = Infinity;
+      for (let run = 0; run < 3 && took >= limit; run++) {
+        const began = performance.now();
+        plan = solve(event, sessions, d);
+        took = performance.now() - began;
+      }
+      expect(took).toBeLessThan(limit);
+      expectRulesHold(event, sessions, d, plan);
+    }
+  }, 60000);
 });
 
 describe('validateDisruption', () => {

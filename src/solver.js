@@ -1,5 +1,7 @@
 const STEP = 5;
-const BEAM_WIDTHS = [1, 30, 300];
+const MAX_LANES = 6;
+// Comparisons allowed per search pass. Together they keep a 60-session, 12-room day around a second.
+const BUDGET = { narrow: 2e7, clashes: 2e6, wide: 2e7 };
 // Stands for "left where it is, unresolved": it overlaps nothing, so it always fits.
 const NOWHERE = { start: Infinity, duration: 0, cost: 1000 };
 const COST = { changed: 10, delay: 1, trim: 1.5, room: 15 };
@@ -86,44 +88,51 @@ function placements(event, s, immovable, d, offsets) {
   const rooms = [s.room, ...event.rooms.filter((r) => r.name !== s.room && r.capacity >= s.attendees).map((r) => r.name)];
   const options = [NOWHERE];
   for (const room of rooms) {
+    const moved = room !== s.room;
+    const blockers = immovable.filter((o) => o.room === room || sharedPeople(o, s).length);
     for (let duration = s.duration; duration === s.duration || duration >= s.minDuration; duration -= STEP) {
       for (let start = s.start; start + duration <= event.dayEnd; start++) {
         if (start !== s.start && !offsets.has(start % STEP)) continue;
-        const option = { ...s, start, duration, room };
-        if (breaksAlone(event, option, d) || immovable.some((o) => clashes(o, option))) continue;
         const delay = start - s.start;
         const trim = s.duration - duration;
-        const moved = room !== s.room;
-        option.cost = (delay || trim || moved ? COST.changed : 0) + delay * COST.delay + trim * COST.trim + (moved ? COST.room : 0);
-        options.push(option);
+        const cost = delay || trim || moved ? COST.changed + delay * COST.delay + trim * COST.trim + (moved ? COST.room : 0) : 0;
+        if (cost >= NOWHERE.cost) break;
+        const option = { start, duration, room, people: s.people, cost };
+        if (!blockers.some((o) => overlaps(o, option)) && !breaksAlone(event, option, d)) options.push(option);
       }
     }
   }
   return options.sort((a, b) => a.cost - b.cost);
 }
 
-// Beam search in start order. Returns one entry of `optionsFor[j]` per movable session.
+// Returns one entry of `optionsFor[j]` per movable session.
 function search(movable, optionsFor) {
   const shares = movable.map((a) => movable.map((b) => sharedPeople(a, b).length > 0));
-  const fits = (option, j, picks) =>
-    picks.every((p, i) => i === j || !overlaps(p, option) || (p.room !== option.room && !shares[i][j]));
-
-  // `first[k]` is the cheapest option of session k that still fits, so `bound` (cost so far plus
-  // the cheapest option of every session still to place) never overstates the final cost.
-  const sum = (first) => first.reduce((total, at, k) => total + optionsFor[k][at].cost, 0);
-  const byBound = (a, b) => a.bound - b.bound;
-  const nothingPlaced = movable.map(() => 0);
-
-  // Narrow passes come first: a finished plan lets the next pass drop every state that cannot
-  // beat it, and once no state is left that plan is the best there is.
+  // Counting comparisons, not time, keeps a long search bounded and its answer repeatable.
+  let work = 0;
+  const collide = (a, i, b, j) => {
+    work++;
+    return overlaps(a, b) && (a.room === b.room || shares[i][j]);
+  };
+  const fits = (option, j, picks) => picks.every((p, i) => i === j || !collide(p, i, option, j));
+  const costOf = (at) => at.reduce((total, i, k) => total + optionsFor[k][i].cost, 0);
+  const cheapestOfAll = movable.map(() => 0);
   let best = { picks: movable.map(() => NOWHERE), bound: Infinity };
-  for (const width of BEAM_WIDTHS) {
-    let beam = [{ picks: [], first: nothingPlaced, bound: sum(nothingPlaced), lost: 0 }];
-    movable.forEach((_, j) => {
+
+  // Beam search in start order. `first[k]` is the cheapest option of session k that still fits, so
+  // `bound` (cost so far plus the cheapest option of every session still to place) never
+  // overstates the final cost, and a state that cannot beat the best plan so far is dropped.
+  const beamSearch = (width, budget) => {
+    const begun = work;
+    let beam = [{ picks: [], first: cheapestOfAll, bound: costOf(cheapestOfAll), lost: 0 }];
+    for (let j = 0; j < movable.length; j++) {
       // One lane per number of unresolved sessions. Giving up a session looks expensive early on,
       // and in a single lane it would be crowded out even when it later turns out cheapest.
       const lanes = [];
+      const share = begun + (budget * (j + 1)) / movable.length;
       for (const state of beam) {
+        if (lanes.length && work > share) break;
+        let tried = 0;
         const others = state.bound - optionsFor[j][state.first[j]].cost;
         for (let at = state.first[j]; at < optionsFor[j].length; at++) {
           const option = optionsFor[j][at];
@@ -131,24 +140,88 @@ function search(movable, optionsFor) {
           const lost = state.lost + (option === NOWHERE);
           const lane = (lanes[lost] ??= []);
           if (others + option.cost >= (lane[width - 1]?.bound ?? Infinity)) continue;
+          if (option !== NOWHERE && tried === width) continue;
           if (!fits(option, j, state.picks)) continue;
+          if (option !== NOWHERE) tried++;
           const picks = [...state.picks, option];
           const first = state.first.map((from, k) => {
             if (k < j) return from;
             if (k === j) return at;
-            while (!fits(optionsFor[k][from], k, picks)) from++;
+            if (!collide(option, j, optionsFor[k][from], k)) return from;
+            do from++; while (!fits(optionsFor[k][from], k, picks));
             return from;
           });
-          const bound = sum(first);
+          const bound = costOf(first);
           if (bound < best.bound) lane.push({ picks, first, bound, lost });
         }
-        for (const lane of lanes) lane?.sort(byBound).splice(width);
+        for (const lane of lanes) lane?.sort((a, b) => a.bound - b.bound).splice(width);
       }
-      beam = lanes.flat().sort(byBound);
-    });
-    if (!beam.length) break;
-    best = beam[0];
-  }
+      beam = lanes.flat().sort((a, b) => a.bound - b.bound).slice(0, width * MAX_LANES);
+    }
+    if (beam.length) best = beam[0];
+  };
+
+  // Starts from everyone's cheapest option and settles one clash at a time. Two sessions cannot
+  // both hold a room (or a person) in the same minute, so one branch bans the first from that
+  // minute and the other bans the second. Taking the cheapest branch first means the first plan
+  // without a clash is the best there is. Returns false if the budget ran out first.
+  const settleClashes = (budget) => {
+    const limit = work + budget;
+    const nextOption = ({ at, bans }, k, ban) => {
+      const all = [...bans[k], ban];
+      const banned = (o) => {
+        work++;
+        return all.some((b) => o.start <= b.minute && b.minute < endOf(o) && (!b.room || b.room === o.room));
+      };
+      let i = at[k];
+      while (banned(optionsFor[k][i])) i++;
+      return i;
+    };
+    const open = [{ at: cheapestOfAll, bans: movable.map(() => []), bound: costOf(cheapestOfAll) }];
+    while (open.length) {
+      const node = open.pop();
+      if (node.bound >= best.bound) return true;
+      if (work > limit) return false;
+      const picks = node.at.map((i, k) => optionsFor[k][i]);
+      // Split on the clash that raises the cost most, whichever way it is settled.
+      let split = null;
+      picks.forEach((a, i) => picks.slice(0, i).forEach((b, j) => {
+        if (!collide(a, i, b, j)) return;
+        const minute = Math.min(endOf(a), endOf(b)) - 1;
+        const ban = { minute, room: shares[i][j] ? null : a.room };
+        const branches = [i, j].map((k) => {
+          const at = nextOption(node, k, ban);
+          return { k, at, ban, rise: optionsFor[k][at].cost - picks[k].cost };
+        });
+        const rises = branches.map((x) => x.rise);
+        const score = Math.min(...rises) * 10000 + Math.max(...rises);
+        if (!split || score > split.score) split = { score, branches };
+      }));
+      if (!split) {
+        best = { picks, bound: node.bound };
+        return true;
+      }
+      for (const { k, at, ban, rise } of split.branches) {
+        const bound = node.bound + rise;
+        if (bound >= best.bound) continue;
+        const child = { at: node.at.with(k, at), bans: node.bans.with(k, [...node.bans[k], ban]), bound };
+        let [low, high] = [0, open.length];
+        while (low < high) {
+          const middle = (low + high) >> 1;
+          if (open[middle].bound >= bound) low = middle + 1;
+          else high = middle;
+        }
+        open.splice(low, 0, child);
+      }
+    }
+    return true;
+  };
+
+  // Each pass can only beat the last, and each finished plan prunes the next. The wide beam only
+  // helps when the clash search ran out of budget, so the best plan is not known yet.
+  beamSearch(1, Infinity);
+  beamSearch(30, BUDGET.narrow);
+  if (!settleClashes(BUDGET.clashes)) beamSearch(movable.length > 20 ? 100 : 300, BUDGET.wide);
 
   // Settle each session into its cheapest free spot, so no change is larger than it needs to be.
   const { picks } = best;
