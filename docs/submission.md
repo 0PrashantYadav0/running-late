@@ -1,24 +1,18 @@
-# Devpost submission: copy and paste
+# Devpost form answers, in form order
 
-**Project name:** Running Late
+## 1. Project overview
 
-**Tagline:** When a live event slips, get the smallest fix to the day's schedule, with a reason for every change, straight into Jira.
+**Project name**
 
-**Category:** Apps for Specialized Industries
-**Bonus prize:** Best Agents - Rovo/Assignable agents
-**Built with:** Atlassian Forge, Jira, Rovo, JavaScript, Custom UI, Vite, Vitest
+Running Late
 
-**Video:** https://youtu.be/6UrBFAXuxws
+**Elevator pitch** (200 characters max)
 
-**Installation link:**
+When a live event slips, get the smallest fix to the day's schedule, with a reason for every change, straight into Jira.
 
-```
-https://developer.atlassian.com/console/install/101b854c-be8c-4274-83a4-9e74baf6749f?signature=AYABeO6kJt487GiTjGNBMigY05sAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBLGVfiKe%2BFPl5pYgD2An%2BnQAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDAdp%2BNc0tlDPRHKV3QIBEIA76PBCNdaUFfTfahwcaifK4%2BY7ZtNBcjQvYxZfKvPHvRZuH%2FW799mv6lH5exzrjER37yDuOnZIa6adPHoAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgHTLf5IPpngHz64%2BCDsVVBiAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMe%2BArTHs4nXp7pW4AAgEQgDu94RUbD9MD%2FWm3rht%2Fq969eDa24rhp2MsatQ7%2F5Bh5zZ44pSWE%2F7JxmbTVaCfjcys4K1%2Fo3%2BZlIZWySgAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAfxySNZQB7e0ouTspIQWZJ8AAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAy%2FaesQO6qAMyMx39ACARCAOyTRKCKJ5g858NwSd%2BuK60rxcYq0u%2BdQwqAfiXgDGe4FT8foFZkYhq3tyWFplEYULsrosc7yiieVG2XjAgAAAAAMAAAQAAAAAAAAAAAAAAAAAAU%2B9JYy2pqiY1D%2BmMw5Hoz%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJwnyRl1F%2FDqOi%2F9DmJM03ScGtw4Y0ema641j39v7CSsonPAxBsWSVtneUlBddYrjgahisWV5ihDCKWeva4tEcUmVk%3D&product=jira
-```
+## 2. Project details
 
-**Source code:** https://github.com/0PrashantYadav0/running-late
-
-## About the project
+**About the project**
 
 ### Inspiration
 Live events run on a run sheet, and the run sheet is wrong by 10:00. The keynote runs over, the next talk needs that stage, the speaker is due in a second room, and lunch has a fixed time. Someone has to work out what to change, in their head, while people wait. Jira can hold the schedule, but it can't repair it.
@@ -53,23 +47,36 @@ Letting the agent talk and a solver decide makes the result easier to trust, bec
 ### What's next
 Multi-day events, changeover time between sessions, and telling affected speakers directly.
 
-## How it meets the main technology requirement
-Running Late is built and deployed on Atlassian Forge, and integrates with Jira and Rovo. Its Forge manifest declares:
-- a `jira:projectPage` module (Custom UI), where the producer sees and repairs the day
-- a `rovo:agent` module, the Running Late agent
-- three `action` modules the agent uses: `get-schedule`, `plan-fix` and `apply-fix`
+**Built with**
 
-Sessions are Jira issues, read and written with the Jira REST API as the signed-in user. Plans and undo data are kept in Forge storage. The app was newly created during the submission period.
+atlassian-forge, jira, rovo, javascript, node.js, vite, vitest
 
-## Best Agents: bonus write-up
-The app ships a `rovo:agent` with three actions:
-- `get-schedule` reads the day.
-- `plan-fix` takes what happened in plain words, runs the solver and saves the plan. It changes nothing in Jira.
-- `apply-fix` updates Jira. It needs the id of the plan the user was shown, so a plan nobody saw can't be applied.
+**Try it out link**
 
-The agent can't invent a schedule: it picks inputs and explains the solver's result. If a name matches several sessions, it asks which one. A plan made in chat also appears on the project page, with the same timeline, Apply and Undo.
+https://github.com/0PrashantYadav0/running-late
 
-## Testing instructions for judges
+**Demo video URL**
+
+https://youtu.be/6UrBFAXuxws
+
+## 3. Additional info
+
+**What date did you start this project?**
+
+December 22, 2026
+
+**New or existing?**
+
+New
+
+**Installation link**
+
+```
+https://developer.atlassian.com/console/install/101b854c-be8c-4274-83a4-9e74baf6749f?signature=AYABeO6kJt487GiTjGNBMigY05sAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBLGVfiKe%2BFPl5pYgD2An%2BnQAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDAdp%2BNc0tlDPRHKV3QIBEIA76PBCNdaUFfTfahwcaifK4%2BY7ZtNBcjQvYxZfKvPHvRZuH%2FW799mv6lH5exzrjER37yDuOnZIa6adPHoAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgHTLf5IPpngHz64%2BCDsVVBiAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMe%2BArTHs4nXp7pW4AAgEQgDu94RUbD9MD%2FWm3rht%2Fq969eDa24rhp2MsatQ7%2F5Bh5zZ44pSWE%2F7JxmbTVaCfjcys4K1%2Fo3%2BZlIZWySgAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAfxySNZQB7e0ouTspIQWZJ8AAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAy%2FaesQO6qAMyMx39ACARCAOyTRKCKJ5g858NwSd%2BuK60rxcYq0u%2BdQwqAfiXgDGe4FT8foFZkYhq3tyWFplEYULsrosc7yiieVG2XjAgAAAAAMAAAQAAAAAAAAAAAAAAAAAAU%2B9JYy2pqiY1D%2BmMw5Hoz%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJwnyRl1F%2FDqOi%2F9DmJM03ScGtw4Y0ema641j39v7CSsonPAxBsWSVtneUlBddYrjgahisWV5ihDCKWeva4tEcUmVk%3D&product=jira
+```
+
+**Testing instructions**
+
 1. Open the installation link as a site admin and install the app in Jira.
 2. Open a Jira project where you can create issues, for example **Marketing Content (MC)** on the demo site.
 3. Open **Running Late** in the project's navigation. If you don't see it, look under **More** or **Apps**.
@@ -81,10 +88,52 @@ The agent can't invent a schedule: it picks inputs and explains the solver's res
 
 No configuration, keys or accounts are needed. Rovo is only needed for step 7.
 
-## Video (YouTube)
-**Title:** Running Late: fix a slipping event schedule in Jira (Codegeist 2026)
+If the installation link is cut off anywhere, the full link is in the README: https://github.com/0PrashantYadav0/running-late
 
-**Description:**
-Running Late is a Forge app for Jira with a Rovo agent. When something slips at a live event, it finds the smallest repair to the day's schedule, gives a reason for every change, and updates Jira when you say so.
+**App ID**
 
-Recorded in the live app on an Atlassian demo site with sample data. Some waiting time is cut. The narration is a synthetic voice.
+101b854c-be8c-4274-83a4-9e74baf6749f
+
+**How the project meets the main technology requirement**
+
+Running Late is built and deployed on Atlassian Forge, and integrates with Jira and Rovo. Its Forge manifest declares:
+- a `jira:projectPage` module (Custom UI), where the producer sees and repairs the day
+- a `rovo:agent` module, the Running Late agent
+- three `action` modules the agent uses: `get-schedule`, `plan-fix` and `apply-fix`
+
+Sessions are Jira issues, read and written with the Jira REST API as the signed-in user. Plans and undo data are kept in Forge storage. The app was newly created during the submission period.
+
+The app ships a `rovo:agent` with three actions:
+- `get-schedule` reads the day.
+- `plan-fix` takes what happened in plain words, runs the solver and saves the plan. It changes nothing in Jira.
+- `apply-fix` updates Jira. It needs the id of the plan the user was shown, so a plan nobody saw can't be applied.
+
+The agent can't invent a schedule: it picks inputs and explains the solver's result. If a name matches several sessions, it asks which one. A plan made in chat also appears on the project page, with the same timeline, Apply and Undo.
+
+**Category**
+
+Apps for Specialized Industries
+
+**Why this track**
+
+Running Late is for people who produce conferences and company events. Their problem is specific to that work: a day of sessions that share rooms and speakers, with fixed points such as lunch and a livestream that can't move. A general task tool doesn't know that a speaker can't be on two stages, that a workshop needs enough seats, or that a published start time can't move earlier. Those are the rules the app is built on.
+
+**Bonus prize**
+
+Best Agents - Rovo/Assignable agents
+
+**Marketplace URL**
+
+Leave empty.
+
+**Experience building with Forge**
+
+What worked well: one manifest covers the Jira page, the Rovo agent and its actions, so the page and the agent share the same backend code. Storage and Jira calls as the signed-in user needed no servers or keys, and going from a change to a live deployment took about a minute.
+
+What we struggled with: Jira projects differ a lot. Some don't allow labels on new issues, and one doesn't let an admin delete issues, so we had to handle both. The page also has no built-in way to know that the agent changed something, so it checks for changes itself.
+
+What we would improve: a built-in event that tells an open page when one of the app's agent actions has run. We would also like control over Rovo's confirmation card. It shows our raw plan id, and a plain summary of the change would help people decide.
+
+**AI tools used**
+
+Claude Code (Claude Opus) was used throughout: researching the idea, planning, writing and reviewing the code and tests, recording and editing the demo video, and drafting this text. The video's narration is a synthetic voice made with Kokoro, an open text-to-speech model. In the product itself, Rovo runs the agent, and a solver without AI decides the schedule.
