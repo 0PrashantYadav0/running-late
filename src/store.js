@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { kvs } from '@forge/kvs';
 import { sampleMeta, sampleSessions } from './sample.js';
-import { solve, validateDisruption } from './solver.js';
+import { findConflicts, solve, validateDisruption } from './solver.js';
 import { UserError, createSessions, deleteSessions, fetchSessions, slot, updateSession, writeAll } from './jira.js';
 
 const MAX_VALUE_BYTES = 240 * 1024; // Forge KVS limit for one value
-const MAX_SESSIONS = 100;
+const MAX_SESSIONS = 60;
+const CLAIM_MS = 60 * 1000; // longer than a function can run
 
 const eventKey = (project) => `event:${project.id}`;
 const proposalKey = (project) => `proposal:${project.id}`;
@@ -29,26 +31,50 @@ export const guard = (fn) => async (...args) => {
   }
 };
 
+// While an event is being set up its key holds a claim, { claimedUntil }, which counts as no event.
+async function getEvent(project) {
+  const value = await kvs.get(eventKey(project));
+  return value?.meta ? value : undefined;
+}
+
 async function requireEvent(project) {
-  const event = await kvs.get(eventKey(project));
+  const event = await getEvent(project);
   if (!event) throw new UserError('This project has no event yet. Open the Running Late page and load the sample event or start your own.');
   return event;
 }
 
-async function requireNoEvent(project) {
-  if (await kvs.get(eventKey(project))) throw new UserError('This project already has an event. Remove it first.');
+// Runs `create` while holding the event key, so two people cannot set up an event at once.
+async function withClaim(project, create) {
+  const key = eventKey(project);
+  const busy = new UserError('Someone is setting up an event in this project. Try again in a minute.');
+  const found = await kvs.get(key);
+  if (found?.meta) throw new UserError('This project already has an event. Remove it first.');
+  if (found?.claimedUntil > Date.now()) throw busy;
+  // ponytail: two people taking over the same expired claim in the same instant can both win; needs a conditional delete.
+  if (found) await kvs.delete(key);
+  try {
+    await kvs.set(key, { claimedUntil: Date.now() + CLAIM_MS }, { keyPolicy: 'FAIL_IF_EXISTS' });
+  } catch (error) {
+    throw (await kvs.get(key)) ? busy : error;
+  }
+  try {
+    await create();
+  } catch (error) {
+    await kvs.delete(key).catch((e) => console.error(e));
+    throw error;
+  }
 }
 
 export const getLastProject = () => kvs.get('lastProject');
 const setLastProject = ({ id, key }) => kvs.set('lastProject', { id, key });
 
 export async function rememberProject(project) {
-  if (await kvs.get(eventKey(project))) await setLastProject(project);
+  if (await getEvent(project)) await setLastProject(project);
 }
 
 export async function readState(project) {
   const [event, proposal, undo] = await Promise.all([
-    kvs.get(eventKey(project)),
+    getEvent(project),
     kvs.get(proposalKey(project)),
     kvs.get(undoKey(project)),
   ]);
@@ -60,10 +86,10 @@ export async function readState(project) {
   };
 }
 
-async function startEvent(project, meta, keys) {
+async function startEvent(project, event) {
   await Promise.all([kvs.delete(proposalKey(project)), kvs.delete(undoKey(project))]);
   await setLastProject(project);
-  await put(eventKey(project), { meta, keys });
+  await put(eventKey(project), event);
 }
 
 // Creates issues and records their keys. If they cannot be recorded, the issues are removed again.
@@ -78,23 +104,23 @@ async function createAndRecord(project, sessions, record) {
 }
 
 export async function loadSample(project) {
-  await requireNoEvent(project);
-  await createAndRecord(project, sampleSessions, (keys) => startEvent(project, sampleMeta, keys));
+  await withClaim(project, () =>
+    createAndRecord(project, sampleSessions, (keys) => startEvent(project, { meta: sampleMeta, keys, sampleKeys: keys })));
 }
 
 export async function createEvent(project, meta) {
-  await requireNoEvent(project);
-  await startEvent(project, { ...meta, sample: false }, []);
+  await withClaim(project, () => startEvent(project, { meta: { ...meta, sample: false }, keys: [] }));
 }
 
 export async function removeEvent(project) {
   const event = await requireEvent(project);
   if (event.meta.sample) {
-    const { failed } = await deleteSessions(event.keys);
+    // Sessions people added themselves stay in Jira.
+    const { done, failed } = await deleteSessions(event.sampleKeys ?? []);
     if (failed.length) {
-      const keys = failed.map((f) => f.item);
-      await put(eventKey(project), { ...event, keys });
-      throw new UserError(`Could not delete ${keys.join(', ')}. ${reason(failed[0].error)}`);
+      const sampleKeys = failed.map((f) => f.item);
+      await put(eventKey(project), { ...event, keys: event.keys.filter((k) => !done.includes(k)), sampleKeys });
+      throw new UserError(`Could not delete ${sampleKeys.join(', ')}. ${reason(failed[0].error)}`);
     }
   }
   await Promise.all([eventKey, proposalKey, undoKey].map((key) => kvs.delete(key(project))));
@@ -104,24 +130,23 @@ export async function removeEvent(project) {
 export async function saveSession(project, check) {
   const event = await requireEvent(project);
   const session = check(event.meta);
-  // Any edit makes a waiting plan out of date.
-  await kvs.delete(proposalKey(project));
-
   if (session.id) {
-    const sessions = await fetchSessions(event.keys);
-    if (!sessions.some((s) => s.id === session.id)) throw new UserError('That session is not part of this event any more.');
+    const before = (await fetchSessions(event.keys)).find((s) => s.id === session.id);
+    if (!before) throw new UserError('That session is not part of this event any more.');
+    await updateSession(before, session, { setTitle: true });
     const undo = await kvs.get(undoKey(project));
     // Undo would overwrite this edit.
     if (undo?.sessions.some((s) => s.id === session.id)) await kvs.delete(undoKey(project));
-    await updateSession(session);
-    return;
+  } else {
+    if (event.keys.length >= MAX_SESSIONS) throw new UserError(`An event can have up to ${MAX_SESSIONS} sessions.`);
+    await createAndRecord(project, [session], async (keys) => {
+      // ponytail: two people adding a session in the same instant can lose one key; use a key per session if that matters.
+      const latest = await requireEvent(project);
+      await put(eventKey(project), { ...latest, keys: [...latest.keys, ...keys] });
+    });
   }
-  if (event.keys.length >= MAX_SESSIONS) throw new UserError(`An event can have up to ${MAX_SESSIONS} sessions.`);
-  await createAndRecord(project, [session], async (keys) => {
-    // ponytail: two people adding a session in the same instant can lose one key; use a key per session if that matters.
-    const latest = await requireEvent(project);
-    await put(eventKey(project), { ...latest, keys: [...latest.keys, ...keys] });
-  });
+  // Any edit makes a waiting plan out of date.
+  await kvs.delete(proposalKey(project));
 }
 
 const DISRUPTION_FIELDS = {
@@ -150,7 +175,7 @@ export async function propose(project, input) {
   const sessions = await fetchSessions(keys);
   const problem = validateDisruption(meta, sessions, disruption);
   if (problem) throw new UserError(problem);
-  const plan = solve(meta, sessions, disruption);
+  const plan = { ...solve(meta, sessions, disruption), id: randomUUID() };
   await put(proposalKey(project), plan);
   return plan;
 }
@@ -161,13 +186,13 @@ const reason = (error) => (error instanceof UserError ? error.message : 'Jira di
 
 // Writes every move or none. Each move is { before, after, comment }.
 async function writeMoves(moves) {
-  const { done, failed } = await writeAll(moves, (m) => updateSession(m.after, m.comment));
+  const { done, failed } = await writeAll(moves, (m) => updateSession(m.before, m.after, { comment: m.comment }));
   if (!failed.length) return;
   // A 4xx means Jira refused the write. After anything else it may have gone through, so put those back too.
   const unsure = failed.filter((f) => !(f.error.status >= 400 && f.error.status < 500)).map((f) => f.item);
   const back = await writeAll(
     [...done, ...unsure],
-    (m) => updateSession(m.before, ['Running Late: put back, because another session could not be updated.']),
+    (m) => updateSession(m.after, m.before, { comment: ['Running Late: put back, because another session could not be updated.'] }),
     true,
   );
   const stuck = back.failed.map((f) => f.item.before.id);
@@ -182,10 +207,11 @@ async function writeMoves(moves) {
 
 const same = (a, b) => a.start === b.start && a.duration === b.duration && a.room === b.room;
 
-export async function apply(project) {
+export async function apply(project, planId) {
   const { keys } = await requireEvent(project);
   const plan = await kvs.get(proposalKey(project));
   if (!plan) throw new UserError('There is no plan to apply. Say what happened first.');
+  if (!planId || plan.id !== planId) throw new UserError('The plan changed since you looked at it. Check the new one first.');
   if (!plan.changes.length) throw new UserError('This plan changes nothing, so there is nothing to apply.');
 
   const current = new Map((await fetchSessions(keys)).map((s) => [s.id, s]));
@@ -219,8 +245,10 @@ export async function apply(project) {
   return plan;
 }
 
+const conflictKey = (c) => [c.type, ...[...c.sessionIds].sort()].join();
+
 export async function undo(project) {
-  const { keys } = await requireEvent(project);
+  const { meta, keys } = await requireEvent(project);
   const saved = await kvs.get(undoKey(project));
   if (!saved) throw new UserError('There is nothing to undo.');
   const current = new Map((await fetchSessions(keys)).map((s) => [s.id, s]));
@@ -231,6 +259,12 @@ export async function undo(project) {
       after: { ...current.get(id), start, duration, room },
       comment: [`Running Late: undone (${saved.headline}).`, `Back to ${slot({ start, duration })} in ${room}.`],
     }));
+  // The day may have been edited since, for example with a new session in a gap the plan opened.
+  const known = new Set(findConflicts(meta, [...current.values()], null).map(conflictKey));
+  for (const { after } of moves) current.set(after.id, after);
+  const clash = findConflicts(meta, [...current.values()], null).find((c) => !known.has(conflictKey(c)));
+  if (clash) throw new UserError(`Undo would cause a new clash: ${clash.text} Change one of those sessions first.`);
+
   await writeMoves(moves);
   await Promise.all([kvs.delete(undoKey(project)), kvs.delete(proposalKey(project))]);
 }

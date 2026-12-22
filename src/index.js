@@ -1,5 +1,5 @@
 import Resolver from '@forge/resolver';
-import { UserError } from './jira.js';
+import { UserError, requireEdit } from './jira.js';
 import * as store from './store.js';
 
 export { getSchedule, planFix, applyFix } from './actions.js';
@@ -68,7 +68,7 @@ const operations = {
   removeEvent: (project) => store.removeEvent(project),
   saveSession: (project, { session }) => store.saveSession(project, (meta) => checkSession(session, meta)),
   solve: (project, { disruption }) => store.propose(project, disruption),
-  apply: (project) => store.apply(project),
+  apply: (project, { planId }) => store.apply(project, planId),
   undo: (project) => store.undo(project),
   discard: (project) => store.discard(project),
 };
@@ -83,6 +83,11 @@ const define = (name, run) => resolver.define(name, store.guard(async ({ payload
 }));
 
 define('getState', (project) => store.rememberProject(project));
-for (const [name, run] of Object.entries(operations)) define(name, run);
+for (const [name, run] of Object.entries(operations)) {
+  define(name, async (project, payload) => {
+    await requireEdit(project.id);
+    await run(project, payload);
+  });
+}
 
 export const handler = resolver.getDefinitions();

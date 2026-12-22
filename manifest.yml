@@ -39,11 +39,11 @@ modules:
 
         ---
         C. Applying the fix
-        Call apply-fix only after the user has seen the changes from plan-fix and clearly agreed in this conversation. If they want something different, run plan-fix again. After it is applied, mention that Undo is on the Running Late page in the project.
+        Call apply-fix only after the user has seen the changes from plan-fix and clearly agreed in this conversation. Pass the planId and projectKey exactly as plan-fix returned them for the plan the user agreed to. Never make up a planId. If apply-fix says the plan changed, call get-schedule, show the waiting proposal and ask again before applying it. If they want something different, run plan-fix again. After it is applied, mention that Undo is on the Running Late page in the project.
 
         ---
         Project
-        The actions use the Jira project the user is looking at, or the one that used Running Late last. Pass projectKey only if the user names a project.
+        For get-schedule and plan-fix, pass projectKey only if the user names a project. Without it they use the project the user is looking at, or the one that used Running Late last.
       conversationStarters:
         - What is on the schedule today?
         - The opening keynote is running 15 minutes over. What should change?
@@ -113,11 +113,16 @@ modules:
       description: Applies the saved proposal to the Jira issues. Use only after the
         user has seen the changes from plan-fix and agreed to them.
       inputs:
+        planId:
+          title: Plan id
+          type: string
+          required: true
+          description: The planId of the plan the user agreed to, exactly as returned.
         projectKey:
           title: Project key
           type: string
-          required: false
-          description: Jira project key, only if the user names a project.
+          required: true
+          description: The projectKey returned together with that planId.
   function:
     - key: resolver
       handler: index.handler

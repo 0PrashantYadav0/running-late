@@ -6,13 +6,18 @@ const requests = [];
 let refuse; // (request) => status, or undefined to let it through
 let failInBulk; // how many issues a bulk create refuses
 let nextKey;
+let screenFields; // fields on the create and edit screens
+let mayEdit;
 let running;
 let mostRunning;
 
 vi.mock('@forge/kvs', () => ({
   kvs: {
     get: async (key) => structuredClone(kv.get(key)),
-    set: async (key, value) => void kv.set(key, JSON.parse(JSON.stringify(value))),
+    set: async (key, value, options) => {
+      if (options?.keyPolicy === 'FAIL_IF_EXISTS' && kv.has(key)) throw new Error('Key exists');
+      kv.set(key, JSON.parse(JSON.stringify(value)));
+    },
     delete: async (key) => void kv.delete(key),
   },
 }));
@@ -20,7 +25,16 @@ vi.mock('@forge/kvs', () => ({
 // A small Jira: just the endpoints the app uses.
 function jira(path, { method, body }) {
   const data = body && JSON.parse(body);
-  const key = path.split('/')[5];
+  const key = path.split('?')[0].split('/')[5];
+  const refused = (fields) => {
+    const missing = Object.keys(fields).filter((f) => ['description', 'labels'].includes(f) && !screenFields.includes(f));
+    return missing.length && { errorMessages: [], errors: Object.fromEntries(missing.map((f) => [f, `Field '${f}' cannot be set.`])) };
+  };
+  if (path.includes('/mypermissions')) {
+    expect(path).toContain('projectId=10&permissions=EDIT_ISSUES');
+    return [200, { permissions: { EDIT_ISSUES: { havePermission: mayEdit } } }];
+  }
+  if (path.includes('/issuetypes/4')) return [200, { fields: screenFields.map((fieldId) => ({ fieldId })) }];
   if (path.endsWith('/issuetypes')) {
     return [200, { issueTypes: [
       { id: '1', name: 'Epic', hierarchyLevel: 1 },
@@ -33,6 +47,8 @@ function jira(path, { method, body }) {
     return ['EVT', '10'].includes(key) ? [200, { id: '10', key: 'EVT' }] : [404, { errorMessages: ['No project'] }];
   }
   if (path.endsWith('/issue/bulk')) {
+    const bad = refused(data.issueUpdates[0].fields);
+    if (bad) return [400, { issues: [], errors: [{ status: 400, elementErrors: bad }] }];
     const created = data.issueUpdates.map(({ fields, properties }) => {
       const id = `EVT-${nextKey++}`;
       issues.set(id, { fields, property: properties[0].value, comments: [] });
@@ -56,6 +72,8 @@ function jira(path, { method, body }) {
   }
   const issue = issues.get(key);
   if (!issue) return [404, {}];
+  if (method === 'GET') return [200, { fields: { description: issue.fields.description ?? null } }];
+  if (method === 'PUT' && refused(data.fields)) return [400, refused(data.fields)];
   if (method === 'DELETE') issues.delete(key);
   if (method === 'PUT') {
     Object.assign(issue.fields, data.fields);
@@ -88,6 +106,7 @@ const { handler, getSchedule, planFix, applyFix } = await import('../src/index.j
 const project = { id: '10', key: 'EVT' };
 const call = (functionKey, payload) => handler({ call: { functionKey, payload }, context: { extension: { project } } }, {});
 const fromChat = { context: { jira: { projectKey: 'EVT' } } };
+const applyPlan = async () => call('apply', { planId: (await call('getState')).proposal?.id });
 const puts = () => requests.filter((r) => r.method === 'PUT');
 const times = (sessions) => sessions.map(({ id, start, duration, room }) => ({ id, start, duration, room }));
 const keynote = (state) => state.sessions.find((s) => s.title === 'Opening keynote');
@@ -106,6 +125,8 @@ beforeEach(() => {
   refuse = undefined;
   failInBulk = 0;
   nextKey = 1;
+  screenFields = ['summary', 'description', 'labels'];
+  mayEdit = true;
   running = 0;
   mostRunning = 0;
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -142,7 +163,7 @@ test('solve, apply and undo round trip', async () => {
   expect(changes.length).toBeGreaterThan(1);
   expect(puts()).toHaveLength(0);
 
-  const applied = await call('apply');
+  const applied = await applyPlan();
   expect(applied.error).toBeUndefined();
   expect(applied).toMatchObject({ proposal: null, undo: { headline } });
   expect(times(applied.sessions)).toEqual(expect.arrayContaining(times(planned.proposal.sessions)));
@@ -162,7 +183,7 @@ test('solve, apply and undo round trip', async () => {
 test('apply refuses a stale plan and writes nothing', async () => {
   const { planned } = await sampleWithPlan();
   issues.get(planned.proposal.changes[1].id).property.start += 5;
-  expect((await call('apply')).error).toBe('The schedule changed since this plan was made. Run it again.');
+  expect((await applyPlan()).error).toBe('The schedule changed since this plan was made. Run it again.');
   expect(puts()).toHaveLength(0);
   expect((await call('getState')).undo).toBeNull();
 });
@@ -171,7 +192,7 @@ test('a failure part way puts every session back and reports an error', async ()
   const { loaded, planned } = await sampleWithPlan();
   const last = planned.proposal.changes.at(-1).id;
   refuse = (r) => (r.method === 'PUT' && r.path.endsWith(last) ? 403 : undefined);
-  const result = await call('apply');
+  const result = await applyPlan();
   expect(result.error).toMatch(/schedule was left as it was.*Refused/);
   refuse = undefined;
   const state = await call('getState');
@@ -186,7 +207,7 @@ test('if putting back fails too, it says so and Undo still repairs the day', asy
   let writes = 0;
   // The first round of writes loses its last one; everything after that fails.
   refuse = (r) => (r.method === 'PUT' && ++writes >= Math.min(ids.length, 5) ? 500 : undefined);
-  const result = await call('apply');
+  const result = await applyPlan();
   expect(result.error).toContain(ids[0]);
   expect(result.error).toMatch(/Use Undo/);
   refuse = undefined;
@@ -253,8 +274,8 @@ test('solve rejects bad input, and unexpected faults do not leak details', async
   for (const disruption of [undefined, { kind: 'constructor' }, { kind: 'late', sessionId: 'EVT-1', minutes: '5' }, { kind: 'late', sessionId: 'EVT-1', minutes: 7 }]) {
     expect((await call('solve', { disruption })).error).toEqual(expect.any(String));
   }
-  kv.set('proposal:10', {});
-  expect((await call('apply')).error).toBe('Something went wrong. Try again.');
+  kv.set('proposal:10', { id: 'broken' });
+  expect((await applyPlan()).error).toBe('Something went wrong. Try again.');
 });
 
 test('the agent plans in chat, the page sees the proposal, and apply-fix applies it', async () => {
@@ -268,8 +289,12 @@ test('the agent plans in chat, the page sees the proposal, and apply-fix applies
   expect(puts()).toHaveLength(0);
   expect((await call('getState')).proposal.headline).toBe(plan.headline);
 
-  expect(await applyFix({})).toMatchObject({ applied: true, project: 'EVT', headline: plan.headline });
-  expect((await applyFix({})).error).toMatch(/no plan to apply/);
+  const { planId, projectKey } = plan;
+  expect((await applyFix({ ...fromChat, planId })).error).toMatch(/needs the projectKey and planId/);
+  expect((await applyFix({ projectKey })).error).toMatch(/needs the projectKey and planId/);
+  expect(puts()).toHaveLength(0);
+  expect(await applyFix({ projectKey, planId })).toMatchObject({ applied: true, projectKey: 'EVT', headline: plan.headline });
+  expect((await applyFix({ projectKey, planId })).error).toMatch(/no plan to apply/);
 });
 
 test('the agent matches targets and offers choices', async () => {
@@ -289,7 +314,145 @@ test('the agent matches targets and offers choices', async () => {
 test('the agent finds the project from the input or the last one used, and checks access', async () => {
   expect((await getSchedule({})).error).toMatch(/Which Jira project/);
   await call('loadSample');
-  expect((await getSchedule({})).project).toBe('EVT');
-  expect((await getSchedule({ projectKey: 'EVT' })).project).toBe('EVT');
+  expect((await getSchedule({})).projectKey).toBe('EVT');
+  // A project the user names wins over the page they are on.
+  expect((await getSchedule({ projectKey: 'EVT', context: { jira: { projectKey: 'OTHER' } } })).projectKey).toBe('EVT');
+  expect((await getSchedule({ context: { jira: { projectKey: 'OTHER' } } })).error).toMatch(/cannot see it/);
   expect((await getSchedule({ projectKey: 'SECRET' })).error).toMatch(/cannot see it/);
+});
+
+test('removing the sample keeps sessions people added', async () => {
+  await call('loadSample');
+  await call('saveSession', { session: { ...talk, room: 'Studio', start: 700 } });
+  expect((await call('removeEvent')).event).toBeNull();
+  expect([...issues.keys()]).toEqual(['EVT-15']);
+});
+
+test('apply takes only the plan the user looked at', async () => {
+  const { loaded, planned } = await sampleWithPlan();
+  const seen = planned.proposal.id;
+  expect(seen).toEqual(expect.any(String));
+  await call('solve', { disruption: { kind: 'late', sessionId: keynote(loaded).id, minutes: 10 } });
+  for (const planId of [seen, undefined]) {
+    expect((await call('apply', { planId })).error).toBe('The plan changed since you looked at it. Check the new one first.');
+  }
+  expect((await applyFix({ projectKey: 'EVT', planId: seen })).error).toMatch(/plan changed/);
+  expect(puts()).toHaveLength(0);
+});
+
+const para = (...content) => ({ type: 'paragraph', content });
+const words = (text) => ({ type: 'text', text });
+const descriptionOf = (id) => issues.get(id).fields.description.content;
+
+test('text people wrote in a description and a renamed summary survive apply and undo', async () => {
+  const { planned } = await sampleWithPlan();
+  const [below, own, mixed] = planned.proposal.changes.map((c) => c.id);
+  const slotOf = (id) => descriptionOf(id)[0];
+  const before = slotOf(below);
+  issues.get(below).fields.description.content.push(para(words('Bring the spare mic.')));
+  issues.get(own).fields.description = { type: 'doc', version: 1, content: [para(words('My own notes.'))] };
+  // Our line plus a mention is no longer only ours.
+  const edited = para(...slotOf(mixed).content, { type: 'mention', attrs: { id: 'abc' } });
+  issues.get(mixed).fields.description.content = [edited];
+  issues.get(below).fields.summary = 'Renamed in Jira';
+
+  expect((await applyPlan()).error).toBeUndefined();
+  expect(puts().every((r) => !('summary' in JSON.parse(r.body).fields))).toBe(true);
+  expect(descriptionOf(below)).toHaveLength(2);
+  expect(descriptionOf(below)[0]).not.toEqual(before);
+  expect(descriptionOf(below)[1]).toEqual(para(words('Bring the spare mic.')));
+  expect(descriptionOf(own)).toHaveLength(2);
+  expect(descriptionOf(own)[1]).toEqual(para(words('My own notes.')));
+  expect(descriptionOf(mixed)[1]).toEqual(edited);
+
+  await call('undo');
+  expect(descriptionOf(below)).toEqual([before, para(words('Bring the spare mic.'))]);
+  expect(descriptionOf(own)).toHaveLength(2);
+  expect(issues.get(below).fields.summary).toBe('Renamed in Jira');
+});
+
+test('undo refuses when it would cause a new clash', async () => {
+  await call('createEvent', { meta });
+  await call('saveSession', { session: talk });
+  await call('solve', { disruption: { kind: 'late', sessionId: 'EVT-1', minutes: 60 } });
+  await applyPlan();
+  await call('saveSession', { session: { ...talk, title: 'Extra talk', people: [] } });
+  requests.length = 0;
+  const result = await call('undo');
+  expect(result.error).toMatch(/new clash.*Extra talk/);
+  expect(puts()).toHaveLength(0);
+  expect((await call('getState')).undo).not.toBeNull();
+});
+
+test('changing anything needs edit permission, looking does not', async () => {
+  const { planned } = await sampleWithPlan();
+  const stored = structuredClone([...kv]);
+  mayEdit = false;
+  const denied = 'You need permission to edit issues in this project.';
+  const payloads = { solve: { disruption: planned.proposal.disruption }, apply: { planId: planned.proposal.id }, saveSession: { session: talk }, createEvent: { meta } };
+  for (const name of ['loadSample', 'createEvent', 'removeEvent', 'saveSession', 'solve', 'apply', 'undo', 'discard']) {
+    expect(await call(name, payloads[name])).toEqual({ error: denied });
+  }
+  expect((await planFix({ ...fromChat, kind: 'late', target: 'evt-1', minutes: 5 })).error).toBe(denied);
+  expect((await applyFix({ projectKey: 'EVT', planId: planned.proposal.id })).error).toBe(denied);
+  expect([...kv]).toEqual(stored);
+  expect((await call('getState')).sessions).toHaveLength(14);
+  expect((await getSchedule({ ...fromChat })).sessions).toHaveLength(14);
+});
+
+test('a refused edit keeps the plan and the undo, a saved one clears them', async () => {
+  const { planned } = await sampleWithPlan();
+  await applyPlan();
+  await call('solve', { disruption: { kind: 'person', person: 'Asha Rao', until: 700 } });
+  const session = (await call('getState')).sessions.find((s) => s.id === planned.proposal.changes[0].id);
+  refuse = (r) => (r.method === 'PUT' ? 403 : undefined);
+  expect((await call('saveSession', { session })).error).toMatch(/Refused/);
+  refuse = undefined;
+  expect(await call('getState')).toMatchObject({ proposal: expect.any(Object), undo: expect.any(Object) });
+  expect(await call('saveSession', { session })).toMatchObject({ proposal: null, undo: null });
+});
+
+test('two loads at once create one event, and a claim is released or expires', async () => {
+  const results = await Promise.all([call('loadSample'), call('loadSample')]);
+  expect(results.filter((r) => r.error)).toHaveLength(1);
+  expect(issues.size).toBe(14);
+  await call('removeEvent');
+
+  kv.set('event:10', { claimedUntil: Date.now() + 30000 });
+  expect((await call('getState')).event).toBeNull();
+  expect((await call('loadSample')).error).toMatch(/setting up an event/);
+  expect((await call('solve', { disruption: {} })).error).toMatch(/no event yet/);
+  kv.set('event:10', { claimedUntil: Date.now() - 1 });
+  expect((await call('loadSample')).sessions).toHaveLength(14);
+});
+
+test('a stored id cannot win, and a malformed session does not break the event', async () => {
+  await call('loadSample');
+  Object.assign(issues.get('EVT-1').property, { id: 'EVT-9', title: 'Fake' });
+  issues.get('EVT-2').property.people = 'Asha Rao';
+  issues.get('EVT-3').property.duration = 1e15;
+  issues.get('EVT-4').property = null;
+  const { sessions } = await call('getState');
+  expect(sessions).toHaveLength(11);
+  expect(keynote({ sessions }).id).toBe('EVT-1');
+  expect(console.error).toHaveBeenCalledTimes(3);
+});
+
+test('an event holds up to 60 sessions', async () => {
+  await call('createEvent', { meta });
+  kv.get('event:10').keys = Array.from({ length: 60 }, (_, i) => `EVT-${100 + i}`);
+  expect((await call('saveSession', { session: talk })).error).toBe('An event can have up to 60 sessions.');
+  expect(issues.size).toBe(0);
+});
+
+test.each([[['summary', 'description']], [['summary']]])('works when the screens only have %j', async (fields) => {
+  screenFields = fields;
+  const { loaded, planned } = await sampleWithPlan();
+  expect(loaded.sessions).toHaveLength(14);
+  expect(Object.keys(issues.get('EVT-1').fields).sort()).toEqual(['issuetype', 'project', ...fields].sort());
+  const applied = await applyPlan();
+  expect(applied.error).toBeUndefined();
+  expect(times(applied.sessions)).toEqual(expect.arrayContaining(times(planned.proposal.sessions)));
+  // The refused first try left no comment behind.
+  expect(issues.get(planned.proposal.changes[0].id).comments).toHaveLength(1);
 });

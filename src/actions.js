@@ -1,10 +1,10 @@
 import { fmt } from './solver.js';
-import { UserError, getProject, slot } from './jira.js';
+import { UserError, getProject, requireEdit, slot } from './jira.js';
 import * as store from './store.js';
 
 // Always asks Jira as the user, so nobody reads a schedule from a project they cannot open.
 async function resolveProject(payload) {
-  const wanted = payload.context?.jira?.projectKey || payload.projectKey || (await store.getLastProject())?.id;
+  const wanted = payload.projectKey || payload.context?.jira?.projectKey || (await store.getLastProject())?.id;
   if (!wanted) throw new UserError('Which Jira project is the event in? Open the project, or give its key.');
   try {
     return await getProject(String(wanted));
@@ -23,6 +23,7 @@ async function readEvent(project) {
 const place = (s) => `${slot(s)} in ${s.room}`;
 
 const planView = (plan) => ({
+  planId: plan.id,
   headline: plan.headline,
   clashes: plan.conflicts.map((c) => c.text),
   changes: plan.changes.map((c) => ({
@@ -42,7 +43,7 @@ export const getSchedule = store.guard(async (payload) => {
   const project = await resolveProject(payload);
   const { event, sessions, proposal, undo } = await readEvent(project);
   return {
-    project: project.key,
+    projectKey: project.key,
     event: event.name,
     day: `${fmt(event.dayStart)}-${fmt(event.dayEnd)}`,
     rooms: event.rooms.map((r) => `${r.name} (seats ${r.capacity})`),
@@ -78,6 +79,7 @@ function parseTime(value, what) {
 
 export const planFix = store.guard(async (payload) => {
   const project = await resolveProject(payload);
+  await requireEdit(project.id);
   const kind = String(payload.kind ?? '').trim().toLowerCase();
   const { event, sessions } = await readEvent(project);
 
@@ -106,14 +108,16 @@ export const planFix = store.guard(async (payload) => {
   }[kind]();
   const plan = await store.propose(project, disruption);
   return {
-    project: project.key,
+    projectKey: project.key,
     ...planView(plan),
     status: 'Proposed only. Nothing in Jira has changed. Show the changes with their reasons and ask before calling apply-fix.',
   };
 });
 
 export const applyFix = store.guard(async (payload) => {
+  if (!payload.projectKey || !payload.planId) throw new UserError('apply-fix needs the projectKey and planId that plan-fix returned.');
   const project = await resolveProject(payload);
-  const plan = await store.apply(project);
-  return { applied: true, project: project.key, ...planView(plan) };
+  await requireEdit(project.id);
+  const plan = await store.apply(project, payload.planId);
+  return { applied: true, projectKey: project.key, ...planView(plan) };
 });

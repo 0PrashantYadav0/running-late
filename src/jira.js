@@ -45,6 +45,7 @@ function jiraError(status, data) {
   }[status] ?? `Jira returned an error (${status}).`;
   const error = new UserError(details.size ? `Jira said: ${[...details].join(' ')}` : fallback);
   error.status = status;
+  error.fields = sources.flatMap((s) => Object.keys(s?.errors ?? {}));
   return error;
 }
 
@@ -68,7 +69,18 @@ const doc = (lines) => ({ type: 'doc', version: 1, content: lines.map(paragraph)
 
 export const slot = (s) => `${fmt(s.start)}-${fmt(s.start + s.duration)}`;
 
-const describe = (s) => doc([[slot(s), s.room, s.people.join(', ')].filter(Boolean).join(' · ')]);
+const slotLine = (s) => [slot(s), s.room, s.people.join(', ')].filter(Boolean).join(' · ');
+
+// Puts the slot line first and keeps everything else people wrote in the description.
+function describe(session, current, ourLines) {
+  const [first, ...rest] = current?.content ?? [];
+  const parts = first?.type === 'paragraph' ? first.content ?? [] : [];
+  const ours = parts.every((n) => n.type === 'text') && ourLines.includes(parts.map((n) => n.text).join(''));
+  return {
+    ...doc([slotLine(session)]),
+    content: [paragraph(slotLine(session)), ...(ours ? rest : current?.content ?? [])],
+  };
+}
 
 const property = ({ start, duration, minDuration, room, people, attendees, fixed }) => [
   { key: TAG, value: { start, duration, minDuration, room, people, attendees, fixed } },
@@ -77,6 +89,11 @@ const property = ({ start, duration, minDuration, room, people, attendees, fixed
 export async function getProject(idOrKey) {
   const { id, key } = await call(route`/rest/api/3/project/${idOrKey}`);
   return { id, key };
+}
+
+export async function requireEdit(projectId) {
+  const data = await call(route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=EDIT_ISSUES`);
+  if (!data.permissions?.EDIT_ISSUES?.havePermission) throw new UserError('You need permission to edit issues in this project.');
 }
 
 async function pickIssueType(projectId) {
@@ -91,9 +108,18 @@ async function pickIssueType(projectId) {
 // Creates one issue per session (Jira allows 50 per call) and returns the keys. All or nothing.
 export async function createSessions(projectId, sessions) {
   const issuetype = { id: await pickIssueType(projectId) };
+  // Jira refuses fields that are not on the project's create screen, and the app can do without these two.
+  const meta = await call(route`/rest/api/3/issue/createmeta/${projectId}/issuetypes/${issuetype.id}?maxResults=200`);
+  const available = new Set((meta.fields ?? []).map((f) => f.fieldId));
   const data = await call(route`/rest/api/3/issue/bulk`, 'POST', {
     issueUpdates: sessions.map((s) => ({
-      fields: { project: { id: String(projectId) }, issuetype, summary: s.title, description: describe(s), labels: [TAG] },
+      fields: {
+        project: { id: String(projectId) },
+        issuetype,
+        summary: s.title,
+        ...(available.has('description') && { description: doc([slotLine(s)]) }),
+        ...(available.has('labels') && { labels: [TAG] }),
+      },
       properties: property(s),
     })),
   });
@@ -107,6 +133,13 @@ export async function createSessions(projectId, sessions) {
   return keys;
 }
 
+// The property can be edited outside the app. The upper limit keeps the solver's loops short.
+const isSlot = (s) =>
+  [s?.start, s?.duration, s?.minDuration, s?.attendees].every((n) => Number.isInteger(n) && n >= 0 && n <= 1000000) &&
+  s.start <= 10000 && s.duration <= 10000 && s.duration > 0 && s.minDuration > 0 &&
+  typeof s.room === 'string' && typeof s.fixed === 'boolean' &&
+  Array.isArray(s.people) && s.people.every((p) => typeof p === 'string');
+
 // Deleted issues, and issues the user cannot see, are left out.
 export async function fetchSessions(keys) {
   const sessions = [];
@@ -119,19 +152,30 @@ export async function fetchSessions(keys) {
     if (data.issueErrors?.length) throw new UserError('Jira could not return every session. Try again.');
     for (const issue of data.issues ?? []) {
       const saved = issue.properties?.[TAG];
-      if (saved) sessions.push({ id: issue.key, title: issue.fields.summary, ...saved });
+      if (isSlot(saved)) sessions.push({ ...saved, id: issue.key, title: issue.fields.summary });
+      else console.error(`Skipped ${issue.key}: its running-late property is missing or malformed.`);
     }
   }
   return sessions.sort((a, b) => a.start - b.start || a.room.localeCompare(b.room));
 }
 
 // One request, so an issue gets its new times, description and comment together or not at all.
-export function updateSession(session, commentLines) {
-  return call(route`/rest/api/3/issue/${session.id}`, 'PUT', {
-    fields: { summary: session.title, description: describe(session) },
-    properties: property(session),
-    ...(commentLines && { update: { comment: [{ add: { body: doc(commentLines) } }] } }),
+export async function updateSession(before, after, { comment, setTitle = false } = {}) {
+  const { fields } = await call(route`/rest/api/3/issue/${after.id}?fields=description`);
+  // When putting back a write that may not have landed, the line can already be the target one.
+  const description = describe(after, fields.description, [slotLine(before), slotLine(after)]);
+  const save = (extra) => call(route`/rest/api/3/issue/${after.id}`, 'PUT', {
+    fields: { ...extra, ...(setTitle && { summary: after.title }) },
+    properties: property(after),
+    ...(comment && { update: { comment: [{ add: { body: doc(comment) } }] } }),
   });
+  try {
+    await save({ description });
+  } catch (error) {
+    // Not on the edit screen. The property holds the schedule, so save without the readable copy.
+    if (error.status !== 400 || !error.fields.includes('description')) throw error;
+    await save({});
+  }
 }
 
 export function deleteSessions(keys) {
