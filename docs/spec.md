@@ -31,6 +31,7 @@ Disruption =
 Conflict   = { type: 'room'|'person'|'unavailable'|'closed'|'dayEnd', sessionIds: string[], text: string }
 Change     = { id, title, from: {start,duration,room}, to: {start,duration,room}, reasons: string[] }
 Plan       = {
+  id: string,                    // added when the plan is saved; apply must name it
   disruption: Disruption,
   headline: string,              // "Opening keynote runs 15 min over"
   disrupted: Session[],          // the day if nobody reacts
@@ -65,27 +66,27 @@ Reasons are plain sentences naming the actual cause, for example:
 - "Asha Rao arrives at 11:40."
 
 ## Storage and Jira
-- Each session is a Jira issue in the current project: summary = title, description (ADF) = "09:00-09:45 · Main Hall · Asha Rao", label `running-late`, issue property `running-late` = Session without `id`/`title`.
-- Forge KVS, per project id: `event:<projectId>` = `{ meta: EventMeta, keys: string[] }`; `proposal:<projectId>` = Plan; `undo:<projectId>` = `{ sessions: Session[], headline }`; and `lastProject` = `{ id, key }` for the agent.
+- Each session is a Jira issue in the current project: summary = title, description (ADF) = "09:00-09:45 · Main Hall · Asha Rao", label `running-late` where the project allows labels, issue property `running-late` = Session without `id`/`title`.
+- Forge KVS, per project id: `event:<projectId>` = `{ meta: EventMeta, keys: string[], sampleKeys?: string[] }`; `proposal:<projectId>` = Plan; `undo:<projectId>` = `{ sessions: Session[], headline }`; and `lastProject` = `{ id, key }` for the agent.
 - Reads use `POST /rest/api/3/issue/bulkfetch` with the stored keys (search is eventually consistent). Deleted issues are skipped.
 - All Jira calls run `asUser()`, so Jira permissions apply.
 - Apply first re-reads Jira. If any changed session no longer matches `change.from`, it refuses: "The schedule changed since this plan was made. Run it again."
 - Apply updates property and description, and comments the reasons on changed issues only. Undo restores them and comments too.
 
 ## Resolver contract (`invoke(name, payload)` from the page)
-State = `{ event: EventMeta|null, sessions: Session[], proposal: Plan|null, undo: {headline}|null }`
+State = `{ event: EventMeta|null, sessions: Session[], proposal: Plan|null, undo: {headline}|null, notice?: string }`
 | name | payload | returns |
 |---|---|---|
 | `getState` | none | State |
 | `loadSample` | none | State |
 | `createEvent` | `{ meta }` (no `sample`) | State |
-| `removeEvent` | none | State. Deletes the issues only when `meta.sample`; otherwise just forgets the event |
+| `removeEvent` | none | State. Deletes only the issues in `sampleKeys`; any other issue stays in Jira. If Jira forbids deleting them, the event is still removed and `notice` says how many issues stay |
 | `saveSession` | `{ session }` (no id = create) | State |
 | `solve` | `{ disruption }` | State with `proposal` set |
-| `apply` | none | State |
+| `apply` | `{ planId }` | State. Refuses if the saved plan is a different one |
 | `undo` | none | State |
 | `discard` | none | State |
 Every resolver returns `{ error: string }` on failure instead of throwing.
 
 ## Rovo agent
-"Running Late" with actions `get-schedule` (GET), `plan-fix` (GET; proposes and saves the proposal), `apply-fix` (UPDATE; applies the saved proposal). The model only picks inputs and explains; the solver decides. The agent must show the changes with reasons and ask before `apply-fix`. A proposal made in chat appears on the page.
+"Running Late" with actions `get-schedule` (GET), `plan-fix` (GET; proposes and saves the proposal), `apply-fix` (UPDATE; applies the saved proposal, named by the `planId` and `projectKey` from `plan-fix`). The model only picks inputs and explains; the solver decides. The agent must show the changes with reasons and ask before `apply-fix`. A proposal made in chat appears on the page.

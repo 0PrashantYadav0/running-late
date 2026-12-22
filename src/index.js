@@ -78,15 +78,16 @@ const resolver = new Resolver();
 const define = (name, run) => resolver.define(name, store.guard(async ({ payload, context }) => {
   const project = context.extension?.project;
   if (!project?.id) fail('Open Running Late from a Jira project.');
-  await run(project, payload);
-  return store.readState(project);
+  const result = await run(project, payload);
+  const state = await store.readState(project);
+  return result?.notice ? { ...state, notice: result.notice } : state;
 }));
 
 define('getState', (project) => store.rememberProject(project));
 for (const [name, run] of Object.entries(operations)) {
   define(name, async (project, payload) => {
     await requireEdit(project.id);
-    await run(project, payload);
+    return run(project, payload);
   });
 }
 

@@ -114,16 +114,23 @@ export async function createEvent(project, meta) {
 
 export async function removeEvent(project) {
   const event = await requireEvent(project);
+  let notice;
   if (event.meta.sample) {
     // Sessions people added themselves stay in Jira.
     const { done, failed } = await deleteSessions(event.sampleKeys ?? []);
-    if (failed.length) {
+    // A 403 is final: some projects let nobody delete issues. Anything else is worth another try.
+    const retry = failed.filter((f) => f.error.status !== 403);
+    if (retry.length) {
       const sampleKeys = failed.map((f) => f.item);
       await put(eventKey(project), { ...event, keys: event.keys.filter((k) => !done.includes(k)), sampleKeys });
-      throw new UserError(`Could not delete ${sampleKeys.join(', ')}. ${reason(failed[0].error)}`);
+      throw new UserError(`Could not delete ${retry.map((f) => f.item).join(', ')}. ${reason(retry[0].error)}`);
+    }
+    if (failed.length) {
+      notice = `${failed.length} sample ${failed.length === 1 ? 'issue stays' : 'issues stay'} in Jira, because this project does not allow deleting issues.`;
     }
   }
   await Promise.all([eventKey, proposalKey, undoKey].map((key) => kvs.delete(key(project))));
+  return { notice };
 }
 
 // `check` validates the session against the event and returns the clean copy to save.

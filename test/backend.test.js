@@ -216,8 +216,8 @@ test('if putting back fails too, it says so and Undo still repairs the day', asy
 
 test('removing the sample deletes its issues, five at a time, and keeps what it could not delete', async () => {
   await call('loadSample');
-  refuse = (r) => (r.method === 'DELETE' && r.path.endsWith('EVT-3') ? 403 : undefined);
-  expect((await call('removeEvent')).error).toMatch(/Could not delete EVT-3/);
+  refuse = (r) => (r.method === 'DELETE' && r.path.endsWith('EVT-3') ? 500 : undefined);
+  expect((await call('removeEvent')).error).toMatch(/Could not delete EVT-3\./);
   expect(kv.get('event:10').keys).toEqual(['EVT-3']);
   expect(mostRunning).toBe(5);
   refuse = undefined;
@@ -455,4 +455,26 @@ test.each([[['summary', 'description']], [['summary']]])('works when the screens
   expect(times(applied.sessions)).toEqual(expect.arrayContaining(times(planned.proposal.sessions)));
   // The refused first try left no comment behind.
   expect(issues.get(planned.proposal.changes[0].id).comments).toHaveLength(1);
+});
+
+test('a project that forbids deleting issues still lets go of the sample', async () => {
+  await call('loadSample');
+  refuse = (r) => (r.method === 'DELETE' ? 403 : undefined);
+  expect(await call('removeEvent')).toEqual({
+    event: null, sessions: [], proposal: null, undo: null,
+    notice: '14 sample issues stay in Jira, because this project does not allow deleting issues.',
+  });
+  expect(issues.size).toBe(14);
+
+  expect((await call('loadSample')).notice).toBeUndefined();
+  refuse = (r) => (r.method === 'DELETE' && r.path.endsWith('EVT-20') ? 403 : undefined);
+  expect((await call('removeEvent')).notice).toBe('1 sample issue stays in Jira, because this project does not allow deleting issues.');
+});
+
+test('a passing failure while deleting keeps the event, even next to a refusal', async () => {
+  await call('loadSample');
+  refuse = (r) => (r.method !== 'DELETE' ? undefined : { 'EVT-2': 403, 'EVT-3': 503 }[r.path.split('/').at(-1)]);
+  const { error } = await call('removeEvent');
+  expect(error).toMatch(/Could not delete EVT-3\./);
+  expect(kv.get('event:10')).toMatchObject({ keys: ['EVT-2', 'EVT-3'], sampleKeys: ['EVT-2', 'EVT-3'] });
 });
