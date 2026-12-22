@@ -8,7 +8,8 @@ modules:
   rovo:agent:
     - key: running-late-agent
       name: Running Late
-      description: Finds the smallest repair to an event schedule when something slips, explains every change, and updates Jira once you agree.
+      description: Finds the smallest repair to an event schedule when something
+        slips, explains every change, and updates Jira once you agree.
       prompt: |
         You help the producer of a live event keep the day on track. The producer is busy, so be brief and plain. Do not use emoji.
 
@@ -56,7 +57,8 @@ modules:
       name: Get the event schedule
       function: get-schedule-fn
       actionVerb: GET
-      description: Gets the event schedule for the day with times, rooms and people, and any proposed fix that is waiting to be applied.
+      description: Gets the event schedule for the day with times, rooms and people,
+        and any proposed fix that is waiting to be applied.
       inputs:
         projectKey:
           title: Project key
@@ -67,7 +69,9 @@ modules:
       name: Plan a schedule fix
       function: plan-fix-fn
       actionVerb: GET
-      description: Works out the smallest repair to the schedule after a session runs over, starts late, a person is delayed or a room is out of action. Saves it as a proposal and does not change any Jira issue.
+      description: Works out the smallest repair to the schedule after a session runs
+        over, starts late, a person is delayed or a room is out of action. Saves
+        it as a proposal and does not change any Jira issue.
       inputs:
         kind:
           title: What happened
@@ -78,12 +82,14 @@ modules:
           title: Session, person or room
           type: string
           required: true
-          description: The session title or issue key for overrun and late, the person's name for person, or the room name for room.
+          description: The session title or issue key for overrun and late, the person's
+            name for person, or the room name for room.
         minutes:
           title: Minutes
           type: integer
           required: false
-          description: How many minutes over or late, 5 to 240 in steps of 5. Needed for overrun and late.
+          description: How many minutes over or late, 5 to 240 in steps of 5. Needed for
+            overrun and late.
         from:
           title: From
           type: string
@@ -93,7 +99,8 @@ modules:
           title: Until
           type: string
           required: false
-          description: 24-hour time HH:MM when the person arrives or the room is usable again. Needed for person and room.
+          description: 24-hour time HH:MM when the person arrives or the room is usable
+            again. Needed for person and room.
         projectKey:
           title: Project key
           type: string
@@ -103,7 +110,8 @@ modules:
       name: Apply the schedule fix
       function: apply-fix-fn
       actionVerb: UPDATE
-      description: Applies the saved proposal to the Jira issues. Use only after the user has seen the changes from plan-fix and agreed to them.
+      description: Applies the saved proposal to the Jira issues. Use only after the
+        user has seen the changes from plan-fix and agreed to them.
       inputs:
         projectKey:
           title: Project key
@@ -128,7 +136,7 @@ permissions:
     - write:jira-work
     - storage:app
 app:
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/101b854c-be8c-4274-83a4-9e74baf6749f
   runtime:
     name: nodejs24.x
     memoryMB: 1024
