@@ -58,7 +58,15 @@ The agent can't invent a schedule: it picks inputs and explains the solver's res
 4. Choose **Load sample event**. It creates 14 issues in that project and takes about 10 seconds.
 5. "Opening keynote runs over by 15 min" is already filled in. Choose **See what breaks**, then **Show the fix**.
 6. Choose **Apply to Jira**. Open the issue "Designing for the slowest connection" to see the new time and the comment. Go back and choose **Undo**.
-7. Choose **Ask the Running Late agent** on the page. Rovo Chat opens on that agent with the question filled in: "Asha Rao is delayed until 11:40. How do we fix the day?" Send it, agree when it asks, and the page updates. (If you open Rovo yourself, switch the agent at the top of the chat to **Running Late** first.)
+7. Choose **Ask the Running Late agent** on the page. Rovo Chat opens on that agent and asks "Asha Rao is delayed until 11:40. How do we fix the day?" The plan appears in the chat and on the page. Reply "Yes, apply it", then choose **Confirm selected** on Rovo's review card. The page updates by itself. (If you open Rovo yourself, switch the agent at the top of the chat to **Running Late** first.)
 8. **Remove event** deletes the sample issues, if the project allows deleting.
 
 No configuration, keys or accounts are needed. Rovo is only needed for step 7.
+
+## Video (YouTube)
+**Title:** Running Late: fix a slipping event schedule in Jira (Codegeist 2026)
+
+**Description:**
+Running Late is a Forge app for Jira with a Rovo agent. When something slips at a live event, it finds the smallest repair to the day's schedule, gives a reason for every change, and updates Jira when you say so.
+
+Recorded in the live app on an Atlassian demo site with sample data. Some waiting time is cut. The narration is a synthetic voice.

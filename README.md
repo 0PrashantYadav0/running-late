@@ -34,11 +34,11 @@ The Rovo agent picks the inputs and explains the result. The solver decides, and
 2. Open any Jira project (space), then **Running Late** in its navigation. If it isn't visible, look under **More** or **Apps**.
 3. Choose **Load sample event**. This creates 14 issues in that project.
 4. Keep **Opening keynote runs over by 15 min**, then choose **See what breaks**, **Show the fix**, **Apply to Jira** and **Undo**.
-5. Choose **Ask the Running Late agent**. It opens Rovo Chat with the question filled in: "Asha Rao is delayed until 11:40. How do we fix the day?"
+5. Choose **Ask the Running Late agent**. Rovo Chat opens and asks: "Asha Rao is delayed until 11:40. How do we fix the day?" Reply "Yes, apply it", then choose **Confirm selected**.
 6. **Remove event** deletes the sample issues again.
 
 ## Privacy
-The app makes no external network calls. Data stays in Jira and Forge storage. Jira reads and writes run as the signed-in user, so Jira permissions apply.
+The app makes no external network calls. Data stays in Jira and Forge storage. Jira reads and writes run as the signed-in user, so Jira permissions apply. See [PRIVACY.md](PRIVACY.md).
 
 ## Development
 Needs Node 24 and the Forge CLI.
