@@ -54,4 +54,5 @@ export async function invoke(name, payload) {
 window.mock = invoke;
 
 export const router = { open: async (url) => console.info('Would open', url) };
+export const rovo = { isEnabled: async () => true, open: async (payload) => console.info('Would open Rovo', payload) };
 export const view = { theme: { enable: async () => {} } };

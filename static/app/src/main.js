@@ -4,8 +4,10 @@ import { eventDialog, removeDialog, sessionDialog, textDialog, timeSelect } from
 import { highlight, renderStage } from './stage.js';
 
 // The bridge throws on import outside Jira, so development swaps in the mock before loading it.
-const { invoke, router, view: jiraView } = import.meta.env.DEV ? await import('./mock.js') : await import('@forge/bridge');
+const { invoke, router, rovo, view: jiraView } = import.meta.env.DEV ? await import('./mock.js') : await import('@forge/bridge');
 jiraView.theme.enable().catch(() => {});
+let hasRovo = false;
+rovo.isEnabled().then((on) => { hasRovo = on; if (on && state) render(); }, () => {});
 
 const KINDS = [['overrun', 'Runs over'], ['late', 'Starts late'], ['person', 'Person delayed'], ['room', 'Room out']];
 const QUICK = [5, 10, 15, 30];
@@ -440,9 +442,16 @@ function restingView() {
     !undoable && sessions.length > 0 && h('div', { class: 'hint' },
       h('h2', { id: 'result-title', tabindex: -1 }, 'Nothing has slipped yet'),
       h('p', {}, 'Click a session on the timeline, say what happened, and see what it breaks. Double-click a session to edit it.'),
-      h('p', {}, 'You can also ask the Running Late agent in Rovo, for example: ',
-        h('q', {}, people()[0] ? `${people()[0]} is stuck in traffic until ${fmt(pick.personUntil)}` : `${sessions[0].title} runs 15 minutes over`),
-        '. Its plan shows up here.')));
+      hasRovo && h('p', {}, 'Or ask the agent in Rovo. Its plan shows up here.'),
+      hasRovo && button('ask-rovo', 'Ask the Running Late agent', askAgent)));
+}
+
+// Opens the chat on our own agent, so nobody asks general Rovo by mistake.
+function askAgent() {
+  const who = people()[0];
+  const what = who ? `${who} is delayed until ${fmt(pick.personUntil)}.` : `${state.sessions[0].title} runs 15 minutes over.`;
+  rovo.open({ type: 'forge', agentKey: 'running-late-agent', agentName: 'Running Late', prompt: `${what} How do we fix the day?` })
+    .catch(() => { ui.error = { text: 'Rovo Chat did not open. Choose Ask Rovo at the top of Jira, then the Running Late agent.' }; render(); });
 }
 
 function breaksView(plan) {
