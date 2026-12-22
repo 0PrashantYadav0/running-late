@@ -1,5 +1,5 @@
 // Development only: the resolver contract in memory, on the real solver. Add ?fail=<name> to see an error state,
-// ?slow=<ms> for slow calls, ?notice=<text> for a notice after removing the event.
+// call mock('solve', { disruption }) in the console to act as the Rovo agent, ?slow=<ms> for slow calls, ?notice=<text> for a notice after removing the event.
 import { solve, validateDisruption } from '../../../src/solver.js';
 import { sampleMeta, sampleSessions } from '../../../src/sample.js';
 
@@ -50,6 +50,8 @@ export async function invoke(name, payload) {
   sessionStorage.setItem(KEY, JSON.stringify(state));
   return result ?? structuredClone(state);
 }
+
+window.mock = invoke;
 
 export const router = { open: async (url) => console.info('Would open', url) };
 export const view = { theme: { enable: async () => {} } };

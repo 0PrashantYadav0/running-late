@@ -198,6 +198,8 @@ h2 { font-size: 19px; line-height: 1.25; }
 .decision { display: grid; gap: 6px; justify-items: start; }
 .result-head .warn { color: var(--stop); font-weight: 700; }
 .what .plain { max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+.undo-line { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+.undo-line p { color: var(--muted); }
 .hint { max-width: 58ch; }
 .hint p { margin-top: 6px; }
 .hint q { color: var(--ink); }

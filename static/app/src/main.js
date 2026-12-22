@@ -30,7 +30,10 @@ const byStart = (a, b) => a.start - b.start;
 
 // ---- talking to Jira
 
+let calls = 0; // lets a background refresh notice that an action overtook it
+
 async function call(name, payload) {
+  calls += 1;
   let result;
   try {
     result = await invoke(name, payload);
@@ -51,10 +54,51 @@ async function call(name, payload) {
 
 // After a failure the page may be out of date, for example when the plan was replaced from Rovo.
 async function resync() {
-  const planId = state.proposal?.id;
-  if (await call('getState')) return;
-  if (state.proposal && state.proposal.id !== planId) showPlan();
+  const latest = await fetchState();
+  if (latest) accept(latest);
+}
+
+async function fetchState() {
+  const latest = await invoke('getState').catch(() => null);
+  return latest && !latest.error ? latest : null;
+}
+
+// Compared field by field, because Jira does not promise a key order.
+const sessionPrint = (s) => s && JSON.stringify([s.id, s.title, s.start, s.duration, s.minDuration, s.room, s.people, s.attendees, s.fixed]);
+const sessionsPrint = (s) => s.sessions.map(sessionPrint).sort().join();
+const eventPrint = ({ event: e }) => e && JSON.stringify([e.name, e.dayStart, e.dayEnd, e.rooms.map((r) => [r.name, r.capacity])]);
+
+// Takes over a State that may hold somebody else's work, and redraws only if it does.
+function accept(latest) {
+  const old = state;
+  const moved = sessionsPrint(old) !== sessionsPrint(latest);
+  const newPlan = latest.proposal && latest.proposal.id !== old.proposal?.id;
+  if (!moved && !newPlan && !latest.proposal === !old.proposal && eventPrint(old) === eventPrint(latest)
+    && old.undo?.headline === latest.undo?.headline) return;
+  const focused = document.activeElement?.id;
+  state = latest;
+  syncPick();
+  if (newPlan) {
+    showPlan();
+    say(`A new plan is ready. ${latest.proposal.headline}.`);
+  } else if (moved && old.proposal && !latest.proposal && latest.undo?.headline === old.proposal.headline) {
+    ui.applied = old.proposal;
+    say(`Jira is updated. ${latest.undo.headline}.`);
+  } else say('The schedule was updated.');
   render();
+  if (focused && !document.getElementById(focused)) focusResult();
+}
+
+// The Rovo agent and colleagues change the same event, so the page keeps looking.
+let refreshing = false;
+async function refresh() {
+  const blocked = () => !state || ui.busy || document.hidden || document.querySelector('dialog[open]');
+  if (refreshing || blocked()) return;
+  refreshing = true;
+  const before = calls;
+  const latest = await fetchState();
+  refreshing = false;
+  if (latest && before === calls && !blocked()) accept(latest);
 }
 
 function showPlan() {
@@ -125,6 +169,20 @@ function change(update) {
   else Object.assign(pick, update);
   ui.touched = true;
   render();
+}
+
+// For a control being typed in or opened: redraws what is around it and leaves the control itself alone.
+// Replacing it would swallow the click or key press that comes next.
+function tweak(control, update) {
+  if (ui.busy) return;
+  update();
+  ui.touched = true;
+  for (const fresh of whatHappened().querySelectorAll('.sentence [id], .quick [id], #see-breaks')) {
+    const old = document.getElementById(fresh.id);
+    if (old !== control) old?.replaceWith(fresh);
+  }
+  for (const id of ['show-fix', 'apply']) document.getElementById(id)?.classList.remove('primary');
+  drawStage();
 }
 
 function selectSession(s) {
@@ -204,6 +262,15 @@ const openSession = (session) => !ui.busy && sessionDialog({
   event: state.event, sessions: state.sessions, session,
   onOpenIssue: (key) => router.open(`/browse/${key}`),
   onSave: async (next) => {
+    if (session) {
+      // Saving writes every field, so make sure nobody changed them since the dialog opened.
+      const latest = await fetchState();
+      if (!latest) return 'Could not reach Jira. Check your connection and try again.';
+      accept(latest);
+      if (sessionPrint(latest.sessions.find((s) => s.id === session.id)) !== sessionPrint(session)) {
+        return 'This session changed in Jira while you were editing. Close this and open it again to see the new version.';
+      }
+    }
     const error = await call('saveSession', { session: next });
     if (!error) {
       Object.assign(ui, { view: state.proposal ? ui.view : 'published', error: null, applied: null });
@@ -280,30 +347,30 @@ function header() {
 
 function sentence() {
   const { event, sessions } = state;
-  const session = () => h('select', { id: 'pick-session', 'aria-label': 'Session', onchange: (e) => change({ sessionId: e.target.value }) },
+  const session = () => h('select', { id: 'pick-session', 'aria-label': 'Session', onchange: (e) => tweak(e.target, () => { pick.sessionId = e.target.value; }) },
     [...sessions].sort(byStart).map((s) => h('option', { value: s.id, selected: s.id === pick.sessionId }, s.title)));
   const minutes = () => h('input', {
     id: 'pick-minutes', type: 'number', 'aria-label': 'Minutes', min: 5, max: 240, step: 5, required: true, value: pick.minutes,
-    onchange: (e) => change({ minutes: Number(e.target.value) }),
+    oninput: (e) => tweak(e.target, () => { pick.minutes = e.target.value && Number(e.target.value); }),
   });
-  const time = (id, label, key, from, to) => timeSelect({ id, 'aria-label': label, onchange: (e) => change({ [key]: Number(e.target.value) }) }, pick[key], from, to);
+  const time = (id, label, key, from, to) => timeSelect({ id, 'aria-label': label, onchange: (e) => tweak(e.target, () => { pick[key] = Number(e.target.value); }) }, pick[key], from, to);
 
   if (pick.kind === 'overrun') return [session(), ' runs over by ', minutes(), ' min.'];
   if (pick.kind === 'late') return [session(), ' starts ', minutes(), ' min late.'];
   if (pick.kind === 'person') {
     return [
-      h('select', { id: 'pick-person', 'aria-label': 'Person', onchange: (e) => change(() => setPerson(e.target.value)) },
+      h('select', { id: 'pick-person', 'aria-label': 'Person', onchange: (e) => tweak(e.target, () => setPerson(e.target.value)) },
         people().map((p) => h('option', { value: p, selected: p === pick.person }, p))),
       ' will not be here until ', time('pick-person-until', 'Arrival time', 'personUntil', event.dayStart + 5, event.dayEnd), '.',
     ];
   }
   return [
-    h('select', { id: 'pick-room', 'aria-label': 'Room', onchange: (e) => change(() => setRoom(e.target.value)) },
+    h('select', { id: 'pick-room', 'aria-label': 'Room', onchange: (e) => tweak(e.target, () => setRoom(e.target.value)) },
       event.rooms.map((r) => h('option', { value: r.name, selected: r.name === pick.room }, r.name))),
     ' is out of action from ',
     timeSelect({
       id: 'pick-from', 'aria-label': 'Out of action from',
-      onchange: (e) => change(() => {
+      onchange: (e) => tweak(e.target, () => {
         pick.from = Number(e.target.value);
         if (pick.roomUntil <= pick.from) pick.roomUntil = Math.min(pick.from + 60, event.dayEnd);
       }),
@@ -345,11 +412,15 @@ const decideBlock = (items) => items.length > 0 && h('div', { class: 'decide' },
 const undecided = (plan) => plan.unresolved.map((u) => ({ ids: [u.id], title: u.title, text: u.reason }));
 const showFixButton = (plan) => button('show-fix', 'Show the fix', () => { show('fix'); focusResult(); say(`${plural(plan.changes.length, 'session')} changed in the fix.`); }, { primary: !ui.touched });
 
+const undoLine = () => state.undo && h('div', { class: 'undo-line' }, h('p', {}, `Last update to Jira: ${state.undo.headline}.`),
+  button('undo', 'Undo it', undo, { call: 'undo', busyLabel: 'Undoing', class: 'link' }));
+
 function publishedView(plan) {
   return h('section', { class: 'result' },
     h('div', { class: 'result-head' },
       h('div', {}, h('h2', { id: 'result-title', tabindex: -1 }, 'The day as published'), h('p', {}, `${plan.headline}. A plan is waiting.`)),
-      h('div', { class: 'actions' }, showFixButton(plan))));
+      h('div', { class: 'actions' }, showFixButton(plan))),
+    undoLine());
 }
 
 function restingView() {
@@ -382,6 +453,7 @@ function breaksView(plan) {
       h('div', { class: 'actions' },
         showFixButton(plan),
         button('discard', 'Discard', discard, { call: 'discard', busyLabel: 'Discarding' }))),
+    undoLine(),
     plan.conflicts.length
       ? h('ul', { class: 'conflicts' }, plan.conflicts.map((c) => h('li', hover(c.sessionIds), icon('clash'), h('span', {}, c.text))))
       : h('p', {}, 'The rest of the day can stay as published.'));
@@ -412,6 +484,7 @@ function fixView(plan) {
           copyButton(plan),
           button('discard', 'Discard', discard, { call: 'discard', busyLabel: 'Discarding' })),
         unresolved.length > 0 && h('p', { class: 'warn' }, needDecision(unresolved.length)))),
+    undoLine(),
     h('dl', { class: 'summary' },
       fact('Changed', `${changes.length} of ${plural(plan.sessions.length, 'session')}`),
       fact('Untouched', plural(untouched(plan), 'session')),
@@ -422,6 +495,17 @@ function fixView(plan) {
 }
 
 const focusResult = () => document.getElementById('result-title')?.focus({ preventScroll: true });
+
+function drawStage() {
+  const plan = state.proposal;
+  const timing = pick.kind === 'overrun' || pick.kind === 'late';
+  const day = ui.view === 'published' ? state.sessions : ui.view === 'breaks' ? plan.disrupted : plan.sessions;
+  renderStage({
+    event: state.event, sessions: day, original: state.sessions, view: ui.view, plan,
+    selected: timing && (!plan || ui.touched) ? pick.sessionId : null,
+    onSelect: selectSession, onEdit: (s) => openSession(state.sessions.find((o) => o.id === s.id)),
+  });
+}
 
 function render() {
   const focused = document.activeElement?.id;
@@ -440,14 +524,8 @@ function render() {
         h('div', { class: 'desk' })));
     }
     const plan = state.proposal;
-    const timing = pick.kind === 'overrun' || pick.kind === 'late';
-    const day = ui.view === 'published' ? state.sessions : ui.view === 'breaks' ? plan.disrupted : plan.sessions;
     document.querySelector('.head-slot').replaceChildren(...[header(), noticeBar()].filter(Boolean));
-    renderStage({
-      event: state.event, sessions: day, original: state.sessions, view: ui.view, plan,
-      selected: timing && (!plan || ui.touched) ? pick.sessionId : null,
-      onSelect: selectSession, onEdit: (s) => openSession(state.sessions.find((o) => o.id === s.id)),
-    });
+    drawStage();
     const result = !plan ? restingView() : { published: publishedView, breaks: breaksView, fix: fixView }[ui.view](plan);
     if (ui.error && ui.error.action !== 'solve') result.prepend(errorBar());
     document.querySelector('.desk').replaceChildren(whatHappened(), result);
@@ -456,3 +534,6 @@ function render() {
 }
 
 load();
+window.addEventListener('focus', refresh);
+document.addEventListener('visibilitychange', refresh);
+setInterval(refresh, 5000);
