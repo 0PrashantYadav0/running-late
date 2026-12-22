@@ -449,7 +449,8 @@ function restingView() {
 // Opens the chat on our own agent, so nobody asks general Rovo by mistake.
 function askAgent() {
   const who = people()[0];
-  const what = who ? `${who} is delayed until ${fmt(pick.personUntil)}.` : `${state.sessions[0].title} runs 15 minutes over.`;
+  const start = Math.min(...state.sessions.filter((s) => s.people.includes(who)).map((s) => s.start));
+  const what = who ? `${who} is delayed until ${fmt(Math.min(start + 110, state.event.dayEnd))}.` : `${state.sessions[0].title} runs 15 minutes over.`;
   rovo.open({ type: 'forge', agentKey: 'running-late-agent', agentName: 'Running Late', prompt: `${what} How do we fix the day?` })
     .catch(() => { ui.error = { text: 'Rovo Chat did not open. Choose Ask Rovo at the top of Jira, then the Running Late agent.' }; render(); });
 }
